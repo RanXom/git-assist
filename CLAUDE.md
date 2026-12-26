@@ -36,6 +36,7 @@ Autopilot mode wraps the same pipeline in a watch loop: poll every 5 minutes -> 
 - **LLM engine:** llama.cpp `llama-server` (pinned release `b13718`, per-platform SHA-256) + `Qwen2.5-Coder-1.5B-Instruct` Q4_K_M GGUF (1.12 GB, pinned SHA-256) on CPU; OpenAI-compatible `/v1/chat/completions`
 - **Git & GitHub:** local `git` subprocess wrapper + GitHub REST draft-PR client (`net/http`, `X-GitHub-Api-Version: 2026-03-10`)
 - **Testing:** `go test ./...` with `httptest` fakes, a compiled fake `llama-server`, temp `git init` repos; zero network required
+- **Platforms:** Linux, macOS and Windows — pinned llama.cpp CPU builds for `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, `windows/arm64`; `checks` runs via `/bin/sh -c` on Unix and `cmd.exe /C` on Windows; `llm setup` extracts `.tar.gz` on Unix and `.zip` on Windows; copy-paste installers live in `scripts/` (`install.ps1` installs under `%LOCALAPPDATA%\git-assist\bin` + user PATH; `install.sh` under `~/.local/bin`); Windows default data dir is `%LOCALAPPDATA%\git-assist` (`os.UserCacheDir`), Unix keeps `~/.local/share/git-assist`. Unit tests target a Unix shell; Windows is verified by the `GOOS=windows go build ./...` cross-compile check.
 
 ---
 
@@ -46,6 +47,7 @@ git-assist/
 ├── CLAUDE.md
 ├── README.md
 ├── .env.example
+├── scripts/install.ps1 · scripts/install.sh  # copy-paste installers: build, install binary, add PATH, llm setup
 ├── devenv.nix / devenv.yaml / devenv.lock / .envrc
 ├── go.mod / go.sum
 ├── cmd/update-assistant/main.go
@@ -199,7 +201,7 @@ Rules:
 
 ```ini
 APP_DB_PATH=./data/assistant.db
-#APP_DATA_DIR=                        # default ~/.local/share/git-assist (engine, model, logs)
+#APP_DATA_DIR=                        # default ~/.local/share/git-assist on Linux/macOS, %LOCALAPPDATA%\git-assist on Windows (engine, model, logs)
 SESSION_SECRET=change-me-in-dev
 DEFAULT_CHECK_COMMAND=
 CHECK_TIMEOUT_SECONDS=120

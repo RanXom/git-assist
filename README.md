@@ -55,11 +55,86 @@ Everything is stored in SQLite (`APP_DB_PATH`, WAL mode). Every state change and
 
 ## Requirements & installation
 
-- **Linux, macOS or Windows** (pinned CPU llama.cpp builds exist for `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, `windows/arm64`).
-- `git` on `PATH`.
-- Either [devenv](https://devenv.sh) (Nix — recommended; provides Go 1.27, git, curl, jq, gopls) **or** Go 1.27+ installed yourself.
+- **Linux, macOS or Windows 10/11** — pinned CPU `llama-server` builds exist for `linux/amd64`, `linux/arm64`, `darwin/arm64`, `windows/amd64`, `windows/arm64`. (Other platforms: install llama.cpp yourself and set `LLAMA_SERVER_BIN`.)
+- `git` on `PATH` (Git for Windows on Windows).
+- Either **Go 1.27+** installed yourself, **or** [devenv](https://devenv.sh) (Nix) for the reproducible toolchain.
 
-### Option A — devenv (reproducible toolchain)
+Pick one of the four options below. Options 1 and 2 are **copy-paste installers**: they compile the binary, install it on your `PATH`, and fetch the pinned llama.cpp engine + model into the default data directory — afterwards `update-assistant` works from anywhere with no path editing at all. The examples in the rest of this guide use `./bin/update-assistant` (the build inside the repository); if you used an installer, just type `update-assistant` instead.
+
+### Option 1 — Windows (PowerShell, copy & paste)
+
+```powershell
+# 1) get the repository (skip these two lines if you already have the folder open)
+git clone <repo-url> git-assist
+cd git-assist
+
+# 2) build, install update-assistant.exe on your PATH, and download llama.cpp + the model
+powershell -ExecutionPolicy Bypass -File .\scripts\install.ps1
+```
+
+Close the window, open a **new** PowerShell window (so the updated PATH is loaded), then run from anywhere:
+
+```powershell
+update-assistant --help
+update-assistant autopilot status --repo C:\path\to\repo
+update-assistant prepare --repo C:\path\to\repo --check "go test ./..."
+update-assistant serve --watch-repo C:\path\to\repo --push     # http://127.0.0.1:8000
+```
+
+What `scripts/install.ps1` does — no admin shell required:
+
+1. If `git` or `go` is missing, installs them with `winget` (`Git.Git`, `GoLang.Go`) and refreshes PATH for the session. If `winget` is unavailable it stops with the download links to install manually.
+2. Compiles `update-assistant.exe` with `CGO_ENABLED=0` (Go caches inside the repo's `.cache\`).
+3. Installs the binary to `%LOCALAPPDATA%\git-assist\bin\update-assistant.exe` and adds that folder to your **user PATH** (idempotent).
+4. Runs `update-assistant.exe llm setup`: the pinned `llama-server.exe` + DLLs go to `%LOCALAPPDATA%\git-assist\bin\llama-b13718\` and the model to `%LOCALAPPDATA%\git-assist\models\qwen2.5-coder-1.5b-instruct-q4_k_m.gguf` — SHA-256 verified. These are the tool's **default locations** on Windows (`%LOCALAPPDATA%\git-assist`), so no environment variables are needed; the llama.cpp folder is added to your user PATH too.
+5. Prints where everything landed.
+
+Options: `.\scripts\install.ps1 -SkipLLM` (binary + PATH only; run `update-assistant llm setup` later), `-NoPath` (do not touch PATH). If PowerShell blocks scripts, the `-ExecutionPolicy Bypass` in the command above handles it for that one invocation.
+
+Prefer doing it by hand? Same result without the script:
+
+```powershell
+winget install --id GoLang.Go -e ; winget install --id Git.Git -e   # only if missing; then open a new terminal
+$dir = "$env:LOCALAPPDATA\git-assist\bin" ; New-Item -ItemType Directory -Force $dir | Out-Null
+$env:CGO_ENABLED = "0"
+go build -o "$dir\update-assistant.exe" ./cmd/update-assistant
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", (($userPath.TrimEnd(';') + ";" + $dir).TrimStart(';')), "User")
+$env:Path += ";$dir"
+update-assistant llm setup
+```
+
+**Windows notes**
+
+- Check commands run through `cmd.exe /C` — use `go test ./...`, `npm test`, etc. (`--check "exit 0"` is a no-op passing check; `--check ""` skips checks). Note that `--check "true"` is a Unix-ism; on Windows use `--check "exit 0"`.
+- `serve` / `autopilot run` stop with `Ctrl+C` (Windows has no SIGTERM). `autopilot tick` is the Task Scheduler-friendly primitive: schedule `%LOCALAPPDATA%\git-assist\bin\update-assistant.exe autopilot tick --repo C:\path\to\repo --push` every 5 minutes.
+- `llm setup` downloads the pinned `llama-b13718-bin-win-cpu-x64.zip` (or `arm64`) release and verifies its SHA-256 exactly like on Linux; `llama-server.exe` is spawned with the same flags and stopped on exit.
+- All git operations go through `git.exe` from Git for Windows; Git Bash is not required (PowerShell or `cmd` are fine).
+- Unit tests are written for a Unix shell; the binary itself builds and runs natively on Windows (`GOOS=windows go build ./...` is part of our checks).
+
+### Option 2 — Linux / macOS (copy & paste)
+
+```bash
+# 1) get the repository (skip if you already have the folder open)
+git clone <repo-url> git-assist
+cd git-assist
+
+# 2) build, install to ~/.local/bin, add it to PATH, download llama.cpp + the model
+./scripts/install.sh
+```
+
+Open a new shell (`source ~/.bashrc` / `~/.zshrc`, or just a fresh terminal) and use `update-assistant` from anywhere:
+
+```bash
+update-assistant --help
+update-assistant autopilot status --repo /path/to/repo
+update-assistant prepare --repo /path/to/repo --check "go test ./..."
+update-assistant serve --watch-repo /path/to/repo --push
+```
+
+`scripts/install.sh` needs `git` and Go 1.27+ on `PATH`. It builds the binary (caches inside `.cache/`), installs it to `~/.local/bin/update-assistant` (or `$XDG_BIN_HOME`), appends the `export PATH=…` line to your shell's rc file (`~/.bashrc`, `~/.zshrc` or `~/.profile`) when the directory is not already on `PATH`, and runs `update-assistant llm setup` (engine + model go to `~/.local/share/git-assist`). Options: `--skip-llm`, `--no-path`; `--help` prints usage.
+
+### Option 3 — devenv (reproducible Nix toolchain, Linux/macOS)
 
 ```bash
 git clone <this repo> && cd git-assist
@@ -70,27 +145,29 @@ build                        # go build -o bin/update-assistant ./cmd/update-ass
 
 Available devenv scripts: `build`, `gotest` (`go test ./...`), `vet`, `run <args>` (`go run ./cmd/update-assistant …`).
 
-### Option B — plain Go
+### Option 4 — plain Go
 
 ```bash
 go build -o bin/update-assistant ./cmd/update-assistant
 ./bin/update-assistant llm setup
 ```
 
+On Windows the equivalent is the manual PowerShell block in Option 1 (or simply run the script).
+
 ### `llm setup` — the local engine and model (one-time, ~1.1 GB)
 
 ```bash
-./bin/update-assistant llm setup          # add --force to re-download
+update-assistant llm setup          # add --force to re-download
 ```
 
-Downloads into `$APP_DATA_DIR` (default `~/.local/share/git-assist`):
+Downloads into `$APP_DATA_DIR` (default `~/.local/share/git-assist`; on Windows `%LOCALAPPDATA%\git-assist`):
 
 | Piece | Source | Size | Verified |
 |---|---|---|---|
-| `bin/llama-b13718/llama-server` + libs | pinned [llama.cpp](https://github.com/ggml-org/llama.cpp) CPU release `b13718` | 24.8 MB archive (61 MB unpacked) | SHA-256 pinned per platform |
+| `bin/llama-b13718/llama-server` (+ `.exe` on Windows) and libs | pinned [llama.cpp](https://github.com/ggml-org/llama.cpp) CPU release `b13718` | 24.8 MB archive (61 MB unpacked) | SHA-256 pinned per platform |
 | `models/qwen2.5-coder-1.5b-instruct-q4_k_m.gguf` | [`Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF`](https://huggingface.co/Qwen/Qwen2.5-Coder-1.5B-Instruct-GGUF) | 1.12 GB | SHA-256 pinned |
 
-Re-running `llm setup` verifies what exists and skips downloads. The engine is **not** a daemon: `llama-server` is spawned per command on an ephemeral localhost port, logs to `$APP_DATA_DIR/logs/llama-server.log`, and is stopped on exit.
+Re-running `llm setup` verifies what exists and skips downloads. The engine is **not** a daemon: `llama-server` is spawned per command on an ephemeral localhost port, logs to `$APP_DATA_DIR/logs/llama-server.log`, and is stopped on exit. Both locations are auto-discovered from the default data dir — there is nothing to add to `PATH` or configure unless you move them yourself (then use `LLAMA_SERVER_BIN` / `LLM_MODEL_PATH` / `APP_DATA_DIR`).
 
 **Don't want a model?** Skip `llm setup` entirely:
 
@@ -98,9 +175,11 @@ Re-running `llm setup` verifies what exists and skips downloads. The engine is *
 - `LLM_BASE_URL=http://127.0.0.1:8080/v1` — use any already-running OpenAI-compatible server (llama.cpp `llama-server`, llamafile, LM Studio, vLLM, …).
 - `LLAMA_SERVER_BIN` / `LLM_MODEL_PATH` — bring your own `llama-server` binary or GGUF file (e.g. a larger 3B model for better prose).
 
+In PowerShell, set environment variables for the current session with `$env:LLM_MODE = "heuristic"` (and permanently via `setx` or System Properties → Environment Variables).
+
 ### Configuration
 
-Copy `.env.example` to `.env` in the working directory (loaded automatically; real environment variables win). Every variable is documented in the [Configuration reference](#configuration-reference). Nothing needs to be configured for a first local run.
+Copy `.env.example` to `.env` in the working directory (loaded automatically; real environment variables win). Every variable is documented in the [Configuration reference](#configuration-reference). Nothing needs to be configured for a first local run — the installers already place the engine and model where the tool looks by default.
 
 ---
 
@@ -355,7 +434,7 @@ You will see `IDLE → WAIT (quiet) → COMMIT → IDLE` in the terminal and the
 */5 * * * * cd /path/to/repo && /path/to/update-assistant autopilot tick --repo /path/to/repo --push >> /var/log/git-assist.log 2>&1
 ```
 
-`autopilot run` is the foreground watcher for systemd user services or a tmux pane. Pause state is persisted: `POST /autopilot/pause` (or `--watch-repo` dashboard button) stops cycles across restarts until resumed.
+`autopilot run` is the foreground watcher for systemd user services or a tmux pane. On Windows, create a Task Scheduler task that runs `%LOCALAPPDATA%\git-assist\bin\update-assistant.exe` with arguments `autopilot tick --repo C:\path\to\repo --push` every 5 minutes (the quiet timers are persisted, so separate ticks behave like the loop). Pause state is persisted: `POST /autopilot/pause` (or the `--watch-repo` dashboard button) stops cycles across restarts until resumed.
 
 ---
 
@@ -668,7 +747,7 @@ Persists `paused` in `autopilot_state` (survives restarts) and returns `{"autopi
 | Variable | Default | Description |
 |---|---|---|
 | `APP_DB_PATH` | `./data/assistant.db` | SQLite database (WAL, created on demand; schema migrations automatic) |
-| `APP_DATA_DIR` | `~/.local/share/git-assist` (`$XDG_DATA_HOME/git-assist`) | Engine, model, logs |
+| `APP_DATA_DIR` | `~/.local/share/git-assist` (`$XDG_DATA_HOME/git-assist`); Windows: `%LOCALAPPDATA%\git-assist` | Engine, model, logs (default locations are auto-discovered) |
 | `SESSION_SECRET` | `change-me-in-dev` | Signs the dashboard session cookie |
 | `DEFAULT_CHECK_COMMAND` | *(empty = skipped)* | Check command used when `--check` is not passed (also autopilot's default) |
 | `CHECK_TIMEOUT_SECONDS` | `120` | Check timeout (process group killed) |
@@ -769,6 +848,9 @@ git-assist/
 ├── CLAUDE.md                    # full specification (source of truth)
 ├── README.md                    # this guide
 ├── .env.example
+├── scripts/
+│   ├── install.ps1              # Windows: winget Go/Git if needed, build, install to %LOCALAPPDATA%\git-assist\bin, add to user PATH, llm setup
+│   └── install.sh               # Linux/macOS: build, install to ~/.local/bin, add to PATH, llm setup
 ├── devenv.nix / devenv.yaml / devenv.lock / .envrc
 ├── go.mod / go.sum
 ├── cmd/update-assistant/        # main package
@@ -800,6 +882,7 @@ gotest              # go test ./...   (offline: httptest fakes, compiled fake ll
 vet                 # go vet ./...
 ```
 
+- Cross-platform build check (no Windows/macOS machine needed): `GOOS=windows GOARCH=amd64 go build ./...` and `GOOS=darwin GOARCH=arm64 go build ./...`.
 - The test suite makes **no network calls** and needs **no real model**: Ollama-free; `httptest` servers fake OpenAI-compatible endpoints and the GitHub API, `testdata/fakeserver` compiles into a fake `llama-server` for the managed-mode tests, and `internal/testutil` builds throwaway git repos (with a local bare remote for push tests).
 - Run with the race detector where relevant: `CGO_ENABLED=1 go test -race ./internal/autopilot ./internal/api ./internal/summarize ./internal/store`.
 - Coverage map: contracts, fingerprint, `AutoDecision` partition validation (`schema`); env/config (`config`); token/cookie (`auth`); scanner rules + false positives (`scan`); collector modes/noise/truncation/errors (`gitcollect`); check timeouts/process-group kill (`checks`); store state machine, claim/concurrency, v1→v2 migration, auto runs, autopilot state (`store`); llama.cpp client, repair/fallback, verified downloads, `DecideAuto` (`summarize`); exact-path staging/push/autosave refs + GitHub client (`publish`); manual pipeline incl. redaction-before-summarizer, drift, staged-only, push/PR, concurrency (`pipeline`); autopilot loop — quiet period, `COMMIT`/`SPLIT` stacks, secret/check/WAIT escalation, pause/resume, autosave mirror, direct protected push, push failure notes, commit-failure → escalation → human recovery, recent-subject context, subdirectory repo paths (`autopilot`); HTTP endpoints, dashboard escaping, autopilot API/strip (`api`); CLI flows incl. `autopilot tick/status` (`cli`).
@@ -826,11 +909,11 @@ vet                 # go vet ./...
 
 **Port already in use** — `serve --port 8001` (or stop the process on 8000).
 
-**Where is my data?** — SQLite at `APP_DB_PATH` (default `./data/assistant.db`); engine/model/logs under `APP_DATA_DIR` (default `~/.local/share/git-assist`). Delete the DB to reset all runs and autopilot state.
+**Where is my data?** — SQLite at `APP_DB_PATH` (default `./data/assistant.db`); engine/model/logs under `APP_DATA_DIR` (default `~/.local/share/git-assist`; Windows `%LOCALAPPDATA%\git-assist`). Delete the DB to reset all runs and autopilot state.
 
 **Can I run two watchers on the same repo?** — Don't; one `--watch-repo`/`autopilot run`/cron `tick` per repository. Cycles within a process are serialized; multiple processes would race on the quiet timers (data in SQLite is still consistent).
 
-**Does it work with Windows/macOS?** — Yes for the CLI, server and autopilot (pinned `llama-server` builds exist for Windows x64/arm64 and macOS arm64; `checks` uses `cmd /C` on Windows). Tests are written for a Unix shell.
+**Does it work with Windows/macOS?** — Yes for the CLI, server and autopilot (pinned `llama-server` builds exist for Windows x64/arm64 and macOS arm64; `checks` uses `cmd.exe /C` on Windows, and `llm setup` handles the Windows `.zip` release and `llama-server.exe`). Use `scripts\install.ps1` on Windows and `scripts/install.sh` on macOS. The Go unit tests assume a Unix shell, so `go test ./...` is intended to run on Linux/macOS; the Windows binary is verified by the cross-compile build check.
 
 ---
 
