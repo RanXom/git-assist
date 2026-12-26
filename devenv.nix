@@ -29,14 +29,15 @@
 
   scripts = {
     build.exec = "go build -o bin/update-assistant ./cmd/update-assistant";
-    test.exec = "go test ./...";
+    # note: not named `test` — that collides with the bash builtin
+    gotest.exec = "go test ./...";
     vet.exec = "go vet ./...";
     run.exec = "go run ./cmd/update-assistant \"$@\"";
   };
 
   enterShell = ''
     echo "update-assistant devenv | $(go version) | $(git --version)"
-    echo "commands: build, test, vet, run | LLM engine: ./bin/update-assistant llm setup"
+    echo "commands: build, gotest, vet, run | LLM engine: ./bin/update-assistant llm setup"
   '';
 
   enterTest = ''
