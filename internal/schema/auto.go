@@ -36,15 +36,15 @@ type AutoDecision struct {
 const AutoDecisionJSONSchema = `{
   "type": "object",
   "properties": {
-    "verdict": {"type": "string", "enum": ["COMMIT", "SPLIT", "WAIT"], "description": "COMMIT for one complete change, SPLIT for several independent changes, WAIT when the work looks unfinished."},
-    "reason": {"type": "string", "description": "One short sentence explaining the verdict."},
+    "verdict": {"type": "string", "enum": ["COMMIT", "SPLIT", "WAIT"], "description": "COMMIT: one complete change. SPLIT: several independent changes. WAIT: work looks unfinished."},
+    "reason": {"type": "string", "description": "A very short sentence (under 15 words) explaining the verdict."},
     "commits": {
       "type": "array",
-      "description": "Proposed commits. Empty for WAIT. Exactly one commit containing every changed file for COMMIT. For SPLIT, one commit per independent change partitioning all changed files.",
+      "description": "Empty for WAIT. One commit containing every changed file for COMMIT. For SPLIT, one commit per independent change covering all changed files.",
       "items": {
         "type": "object",
         "properties": {
-          "message": {"type": "string", "description": "Conventional commit message, subject at most 72 chars."},
+          "message": {"type": "string", "description": "Conventional commit message of the form type(scope): imperative summary. Subject at most 72 chars."},
           "files": {"type": "array", "items": {"type": "string"}, "description": "Repository-relative paths from the changed-files list."}
         },
         "required": ["message", "files"],

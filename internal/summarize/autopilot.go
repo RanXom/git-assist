@@ -24,8 +24,9 @@ Reply only with JSON matching the required schema.
 - WAIT: the changes look incomplete or mid-edit (half-finished refactor, TODOs, debug prints, placeholder code). Nothing is committed; commits must be empty.
 - COMMIT: the changes form one complete logical change. Propose exactly one commit containing ALL changed files.
 - SPLIT: the changes contain two or more independent features or fixes. Partition ALL changed files into separate commits; every changed file must appear in exactly one commit.
-Each commit message is a conventional commit: imperative subject line of at most 72 characters, optional short body after a blank line.
-reason: one short sentence explaining the verdict. If you are unsure whether the work is finished, choose WAIT.`
+Each commit message MUST follow conventional commits: type(scope): imperative summary, where type is one of feat, fix, test, docs, refactor, chore. Subject line at most 72 characters, optional short body after a blank line. Write your own message for the actual change; never copy examples literally.
+reason: one very short sentence (under 15 words) explaining the verdict; never repeat these instructions.
+If you are unsure whether the work is finished, choose WAIT.`
 
 // BuildAutoPrompt renders the bounded planner prompt. recentSubjects are the
 // subjects of the most recent autopilot commits (newest first).
