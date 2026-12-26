@@ -302,7 +302,12 @@ func (p *Pipeline) Approve(ctx context.Context, req ApproveRequest) (*ApproveRes
 	}
 	progress := progressFn(req.OnProgress)
 
-	run, err := p.store.GetRun(ctx, req.RunID)
+	resolvedID, err := p.resolveRunID(ctx, req.RunID)
+	if err != nil {
+		return nil, err
+	}
+	req.RunID = resolvedID
+	run, err := p.store.GetRun(ctx, resolvedID)
 	if err != nil {
 		return nil, err
 	}
@@ -389,10 +394,14 @@ func (p *Pipeline) Reject(ctx context.Context, runID, actor, reason string) (*st
 	if strings.TrimSpace(runID) == "" {
 		return nil, &ValidationError{Msg: "run_id is required"}
 	}
+	resolvedID, err := p.resolveRunID(ctx, runID)
+	if err != nil {
+		return nil, err
+	}
 	if strings.TrimSpace(actor) == "" {
 		actor = "cli"
 	}
-	return p.store.RecordRejection(ctx, runID, actor, strings.TrimSpace(reason), p.now())
+	return p.store.RecordRejection(ctx, resolvedID, actor, strings.TrimSpace(reason), p.now())
 }
 
 func (p *Pipeline) doneResult(ctx context.Context, run *store.Run, already bool) (*ApproveResult, error) {
@@ -551,7 +560,7 @@ func (p *Pipeline) execute(ctx context.Context, runID string, req ApproveRequest
 
 	bg, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	finalRun, err := p.store.CompleteExecution(bg, runID, commitSHA, prURL, message, note, p.now())
+	finalRun, err := p.store.CompleteExecution(bg, runID, branch, commitSHA, prURL, message, note, p.now())
 	if err != nil {
 		return nil, err
 	}
@@ -610,17 +619,53 @@ func (p *Pipeline) openDraftPR(ctx context.Context, run *store.Run, payload *sch
 	return pr.URL, nil
 }
 
-// GetRun returns a run and its approval events.
+// GetRun returns a run and its approval events. The id may be a unique prefix.
 func (p *Pipeline) GetRun(ctx context.Context, runID string) (*store.Run, []store.ApprovalEvent, error) {
-	run, err := p.store.GetRun(ctx, runID)
+	resolvedID, err := p.resolveRunID(ctx, runID)
 	if err != nil {
 		return nil, nil, err
 	}
-	events, err := p.store.ListEvents(ctx, runID)
+	run, err := p.store.GetRun(ctx, resolvedID)
+	if err != nil {
+		return nil, nil, err
+	}
+	events, err := p.store.ListEvents(ctx, resolvedID)
 	if err != nil {
 		return nil, nil, err
 	}
 	return run, events, nil
+}
+
+// resolveRunID accepts a full run id or a unique prefix (e.g. the short id
+// printed by the CLI).
+func (p *Pipeline) resolveRunID(ctx context.Context, id string) (string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return "", &ValidationError{Msg: "run_id is required"}
+	}
+	if _, err := p.store.GetRun(ctx, id); err == nil {
+		return id, nil
+	} else if !errors.Is(err, store.ErrRunNotFound) {
+		return "", err
+	}
+	runs, err := p.store.ListRuns(ctx, "", 500)
+	if err != nil {
+		return "", err
+	}
+	var matches []string
+	for _, r := range runs {
+		if strings.HasPrefix(r.ID, id) {
+			matches = append(matches, r.ID)
+		}
+	}
+	switch len(matches) {
+	case 0:
+		return "", store.ErrRunNotFound
+	case 1:
+		return matches[0], nil
+	default:
+		return "", &ValidationError{Msg: fmt.Sprintf("run id prefix %q is ambiguous (%d matches); use more characters", id, len(matches))}
+	}
 }
 
 // ListRuns lists runs newest first, optionally filtered by status.

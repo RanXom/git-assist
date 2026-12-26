@@ -547,14 +547,15 @@ func (s *Store) AcquireExecution(ctx context.Context, runID string, now time.Tim
 }
 
 // CompleteExecution records a successful commit (optionally with a note about
-// a failed push/PR) and transitions the run to COMMITTED.
-func (s *Store) CompleteExecution(ctx context.Context, runID, commitSHA string, prURL *string, finalMessage string, errNote *string, now time.Time) (*Run, error) {
+// a failed push/PR) and transitions the run to COMMITTED. The run's branch is
+// updated to the branch the commit actually landed on.
+func (s *Store) CompleteExecution(ctx context.Context, runID, branch, commitSHA string, prURL *string, finalMessage string, errNote *string, now time.Time) (*Run, error) {
 	ts := FormatTime(now)
 	res, err := s.db.ExecContext(ctx, `
-		UPDATE update_runs SET status = 'COMMITTED', commit_sha = ?, pr_url = ?,
+		UPDATE update_runs SET status = 'COMMITTED', branch = ?, commit_sha = ?, pr_url = ?,
 			error_message = ?, final_commit_message = ?, exec_lock = NULL, updated_at = ?
 		WHERE id = ? AND exec_lock IS NOT NULL`,
-		commitSHA, nullStr(prURL), nullStr(errNote), finalMessage, ts, runID)
+		branch, commitSHA, nullStr(prURL), nullStr(errNote), finalMessage, ts, runID)
 	if err != nil {
 		return nil, fmt.Errorf("complete execution: %w", err)
 	}
