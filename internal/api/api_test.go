@@ -55,7 +55,7 @@ func newAPIEnv(t *testing.T, tweak func(*config.Config)) *apiEnv {
 	sm := summarize.NewService(cfg, discardLogger())
 	pipe := pipeline.New(cfg, st, sm, discardLogger())
 	t.Cleanup(func() { _ = pipe.Close() })
-	srv, err := NewServer(pipe, discardLogger())
+	srv, err := NewServer(pipe, discardLogger(), nil)
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

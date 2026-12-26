@@ -130,6 +130,71 @@
     }
   });
 
+  // --- Autopilot strip -----------------------------------------------------
+  const autoTickBtn = document.getElementById("auto-tick-btn");
+  const autoToggleBtn = document.getElementById("auto-toggle-btn");
+
+  async function postAutopilot(path) {
+    const res = await fetch(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    });
+    let data = null;
+    try {
+      data = await res.json();
+    } catch (e) {
+      /* non-JSON */
+    }
+    if (!res.ok) {
+      const msg = data && (data.message || data.error) ? data.message || data.error : "HTTP " + res.status;
+      throw new Error(msg);
+    }
+    return data;
+  }
+
+  if (autoTickBtn) {
+    autoTickBtn.addEventListener("click", async function () {
+      const label = autoTickBtn.textContent;
+      autoTickBtn.disabled = true;
+      if (autoToggleBtn) autoToggleBtn.disabled = true;
+      autoTickBtn.textContent = "Running cycle…";
+      dirty = false;
+      try {
+        const data = await postAutopilot("/autopilot/tick");
+        const r = data && data.result ? data.result : {};
+        const line = (r.verdict || "CYCLE") + (r.reason ? " — " + r.reason : "");
+        if (flash) {
+          flash.textContent = "Autopilot cycle: " + line + " — reloading…";
+          flash.className = "flash ok";
+        }
+        window.setTimeout(function () { window.location.reload(); }, 800);
+      } catch (err) {
+        showFlash(err.message, "error");
+        autoTickBtn.disabled = false;
+        autoTickBtn.textContent = label;
+        if (autoToggleBtn) autoToggleBtn.disabled = false;
+      }
+    });
+  }
+
+  if (autoToggleBtn) {
+    autoToggleBtn.addEventListener("click", async function () {
+      const paused = autoToggleBtn.dataset.paused === "true";
+      autoToggleBtn.disabled = true;
+      if (autoTickBtn) autoTickBtn.disabled = true;
+      try {
+        await postAutopilot(paused ? "/autopilot/resume" : "/autopilot/pause");
+        dirty = false;
+        window.location.reload();
+      } catch (err) {
+        showFlash(err.message, "error");
+        autoToggleBtn.disabled = false;
+        if (autoTickBtn) autoTickBtn.disabled = false;
+      }
+    });
+  }
+
   if (refreshBtn) {
     refreshBtn.addEventListener("click", function () {
       dirty = false;

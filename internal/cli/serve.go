@@ -44,7 +44,7 @@ func newServeCmd() *cobra.Command {
 			}
 			defer app.Close()
 
-			srv, err := api.NewServer(app.pipe, logger)
+			srv, err := api.NewServer(app.pipe, logger, nil)
 			if err != nil {
 				return err
 			}

@@ -36,6 +36,7 @@ func NewRootCmd() *cobra.Command {
 		newRejectCmd(),
 		newServeCmd(),
 		newLLMCmd(),
+		newAutopilotCmd(),
 	)
 	return root
 }
@@ -51,6 +52,7 @@ type appCtx struct {
 	cfg   config.Config
 	store *store.Store
 	pipe  *pipeline.Pipeline
+	sm    *summarize.Service
 }
 
 func openApp(cfg config.Config, logger *slog.Logger) (*appCtx, error) {
@@ -60,7 +62,7 @@ func openApp(cfg config.Config, logger *slog.Logger) (*appCtx, error) {
 	}
 	sm := summarize.NewService(cfg, logger)
 	p := pipeline.New(cfg, st, sm, logger)
-	return &appCtx{cfg: cfg, store: st, pipe: p}, nil
+	return &appCtx{cfg: cfg, store: st, pipe: p, sm: sm}, nil
 }
 
 func (a *appCtx) Close() {

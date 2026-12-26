@@ -18,9 +18,19 @@ import (
 	"time"
 
 	"git-assist/internal/auth"
+	"git-assist/internal/autopilot"
 	"git-assist/internal/pipeline"
 	"git-assist/internal/store"
 )
+
+// AutopilotControl is implemented by *autopilot.Controller. It is nil when the
+// server was started without --watch-repo.
+type AutopilotControl interface {
+	Status(ctx context.Context) (*autopilot.Status, error)
+	Cycle(ctx context.Context) (*autopilot.Result, error)
+	Pause(ctx context.Context) error
+	Resume(ctx context.Context) error
+}
 
 //go:embed templates/*.html static/*
 var assets embed.FS
@@ -36,11 +46,13 @@ type Server struct {
 	logger  *slog.Logger
 	session *auth.Session
 	tpl     *template.Template
+	auto    AutopilotControl
 	handler http.Handler
 }
 
-// NewServer builds the API server around a pipeline.
-func NewServer(pipe *pipeline.Pipeline, logger *slog.Logger) (*Server, error) {
+// NewServer builds the API server around a pipeline. auto may be nil (manual
+// mode only); pass a controller to enable the autopilot endpoints and panel.
+func NewServer(pipe *pipeline.Pipeline, logger *slog.Logger, auto AutopilotControl) (*Server, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
@@ -67,6 +79,7 @@ func NewServer(pipe *pipeline.Pipeline, logger *slog.Logger) (*Server, error) {
 		logger:  logger,
 		session: auth.NewSession(pipe.Config().SessionSecret),
 		tpl:     tpl,
+		auto:    auto,
 	}
 
 	mux := http.NewServeMux()
@@ -76,6 +89,10 @@ func NewServer(pipe *pipeline.Pipeline, logger *slog.Logger) (*Server, error) {
 	mux.HandleFunc("GET /runs/{run_id}", s.handleGetRun)
 	mux.HandleFunc("POST /runs/{run_id}/approve", s.handleApprove)
 	mux.HandleFunc("POST /runs/{run_id}/reject", s.handleReject)
+	mux.HandleFunc("GET /autopilot", s.handleAutopilotStatus)
+	mux.HandleFunc("POST /autopilot/tick", s.handleAutopilotTick)
+	mux.HandleFunc("POST /autopilot/pause", s.handleAutopilotPause)
+	mux.HandleFunc("POST /autopilot/resume", s.handleAutopilotResume)
 	mux.HandleFunc("GET /", s.handleIndex)
 
 	staticFS, err := fs.Sub(assets, "static")
@@ -362,6 +379,104 @@ func (s *Server) handleReject(w http.ResponseWriter, r *http.Request) {
 }
 
 // ---------------------------------------------------------------------------
+// Autopilot endpoints
+// ---------------------------------------------------------------------------
+
+func (s *Server) autopilotUnavailable(w http.ResponseWriter) bool {
+	if s.auto == nil {
+		writeError(w, http.StatusNotFound, "autopilot_not_enabled",
+			"autopilot is not enabled; start `update-assistant serve --watch-repo <path>`")
+		return true
+	}
+	return false
+}
+
+func (s *Server) handleAutopilotStatus(w http.ResponseWriter, r *http.Request) {
+	if s.autopilotUnavailable(w) {
+		return
+	}
+	status, err := s.auto.Status(r.Context())
+	if err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	runs, err := s.pipe.ListRuns(r.Context(), "", 100)
+	if err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	recent := make([]runDTO, 0, 10)
+	for i := range runs {
+		if runs[i].Mode != store.ModeAuto {
+			continue
+		}
+		recent = append(recent, buildRunDTO(&runs[i], nil, false))
+		if len(recent) >= 10 {
+			break
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"autopilot": status, "recent_runs": recent})
+}
+
+func (s *Server) handleAutopilotTick(w http.ResponseWriter, r *http.Request) {
+	if s.autopilotUnavailable(w) {
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	res, err := s.auto.Cycle(r.Context())
+	if err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	status, err := s.auto.Status(r.Context())
+	if err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"autopilot": status, "result": res})
+}
+
+func (s *Server) handleAutopilotPause(w http.ResponseWriter, r *http.Request) {
+	if s.autopilotUnavailable(w) {
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	if err := s.auto.Pause(r.Context()); err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	status, err := s.auto.Status(r.Context())
+	if err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"autopilot": status})
+}
+
+func (s *Server) handleAutopilotResume(w http.ResponseWriter, r *http.Request) {
+	if s.autopilotUnavailable(w) {
+		return
+	}
+	if !requireJSON(w, r) {
+		return
+	}
+	if err := s.auto.Resume(r.Context()); err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	status, err := s.auto.Status(r.Context())
+	if err != nil {
+		s.mapError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"autopilot": status})
+}
+
+// ---------------------------------------------------------------------------
 // Dashboard
 // ---------------------------------------------------------------------------
 
@@ -396,6 +511,13 @@ func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
 		GeneratedAt:        store.FormatTime(time.Now()),
 		Pending:            []runView{},
 		History:            []runView{},
+	}
+	if s.auto != nil {
+		if st, err := s.auto.Status(r.Context()); err == nil {
+			view.Autopilot = buildAutoView(st)
+		} else {
+			s.logger.Warn("dashboard autopilot status", "err", err)
+		}
 	}
 	for i := range runs {
 		run := &runs[i]

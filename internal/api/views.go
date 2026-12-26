@@ -3,23 +3,27 @@ package api
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
+	"git-assist/internal/autopilot"
 	"git-assist/internal/store"
 )
 
 // runDTO is the JSON representation of a run.
 type runDTO struct {
-	ID                 string               `json:"id"`
-	Status             store.Status         `json:"status"`
-	RepoPath           string               `json:"repo_path"`
-	Branch             string               `json:"branch"`
-	Staged             bool                 `json:"staged"`
-	IdempotencyKey     string               `json:"idempotency_key,omitempty"`
-	CreatedAt          string               `json:"created_at"`
-	UpdatedAt          string               `json:"updated_at"`
+	ID                 string                `json:"id"`
+	Status             store.Status          `json:"status"`
+	Mode               string                `json:"mode"`
+	RepoPath           string                `json:"repo_path"`
+	Branch             string                `json:"branch"`
+	Staged             bool                  `json:"staged"`
+	IdempotencyKey     string                `json:"idempotency_key,omitempty"`
+	CreatedAt          string                `json:"created_at"`
+	UpdatedAt          string                `json:"updated_at"`
 	Diff               json.RawMessage       `json:"diff,omitempty"`
 	Verification       json.RawMessage       `json:"verification,omitempty"`
 	Draft              json.RawMessage       `json:"draft,omitempty"`
+	Commits            json.RawMessage       `json:"commits,omitempty"`
 	FinalCommitMessage *string               `json:"final_commit_message"`
 	CommitSHA          *string              `json:"commit_sha"`
 	PRURL              *string              `json:"pr_url"`
@@ -40,9 +44,14 @@ func rawOrNull(s string) json.RawMessage {
 // verification report, draft and approval events; list responses omit the
 // heavy fields.
 func buildRunDTO(run *store.Run, events []store.ApprovalEvent, detail bool) runDTO {
+	mode := run.Mode
+	if mode == "" {
+		mode = store.ModeManual
+	}
 	dto := runDTO{
 		ID:                 run.ID,
 		Status:             run.Status,
+		Mode:               mode,
 		RepoPath:           run.RepoPath,
 		Branch:             run.Branch,
 		Staged:             run.Staged,
@@ -58,6 +67,7 @@ func buildRunDTO(run *store.Run, events []store.ApprovalEvent, detail bool) runD
 		dto.Diff = rawOrNull(run.DiffJSON)
 		dto.Verification = rawOrNull(run.VerificationJSON)
 		dto.Draft = rawOrNull(run.DraftJSON)
+		dto.Commits = rawOrNull(run.CommitsJSON)
 		if events == nil {
 			events = []store.ApprovalEvent{}
 		}
@@ -73,8 +83,99 @@ func buildRunDTO(run *store.Run, events []store.ApprovalEvent, detail bool) runD
 type indexView struct {
 	Pending            []runView
 	History            []runView
+	Autopilot          *autoView
 	AllowForceOverride bool
 	GeneratedAt        string
+}
+
+// autoView is the dashboard model for the autopilot strip.
+type autoView struct {
+	RepoPath        string
+	Paused          bool
+	Interval        string
+	Quiet           string
+	Push            bool
+	RequireChecks   bool
+	LastTickAt      string
+	LastVerdict     string
+	VerdictClass    string
+	LastReason      string
+	LastError       string
+	LastCommitShort string
+	LastCommitAt    string
+	Escalated       bool
+}
+
+func autoVerdictClass(v string) string {
+	switch v {
+	case "COMMIT", "SPLIT":
+		return "ready"
+	case "ESCALATE":
+		return "review"
+	default:
+		return "neutral"
+	}
+}
+
+func buildAutoView(st *autopilot.Status) *autoView {
+	if st == nil {
+		return nil
+	}
+	return &autoView{
+		RepoPath:        st.RepoPath,
+		Paused:          st.Paused,
+		Interval:        (time.Duration(st.IntervalSeconds) * time.Second).String(),
+		Quiet:           (time.Duration(st.QuietSeconds) * time.Second).String(),
+		Push:            st.Push,
+		RequireChecks:   st.RequireChecks,
+		LastTickAt:      st.LastTickAt,
+		LastVerdict:     st.LastVerdict,
+		VerdictClass:    autoVerdictClass(st.LastVerdict),
+		LastReason:      st.LastReason,
+		LastError:       st.LastError,
+		LastCommitShort: shortSHAText(st.LastCommitSHA),
+		LastCommitAt:    st.LastCommitAt,
+		Escalated:       st.Escalated,
+	}
+}
+
+func shortSHAText(s string) string {
+	if len(s) > 7 {
+		return s[:7]
+	}
+	return s
+}
+
+type commitView struct {
+	SHA     string
+	Short   string
+	Message string
+}
+
+func parseCommitsJSON(s string) []commitView {
+	if strings.TrimSpace(s) == "" || s == "null" {
+		return nil
+	}
+	var raw []struct {
+		Message string   `json:"message"`
+		SHA     string   `json:"sha"`
+		Files   []string `json:"files"`
+	}
+	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+		return nil
+	}
+	out := make([]commitView, 0, len(raw))
+	for _, c := range raw {
+		msg := c.Message
+		if i := strings.IndexByte(msg, '\n'); i >= 0 {
+			msg = msg[:i]
+		}
+		if r := []rune(msg); len(r) > 72 {
+			msg = string(r[:72]) + "…"
+		}
+		out = append(out, commitView{SHA: c.SHA, Short: shortSHAText(c.SHA), Message: msg})
+	}
+	return out
 }
 
 type fileView struct {
@@ -135,11 +236,15 @@ type runView struct {
 	FinalMessage    string
 	Events          []eventView
 	// UI helpers
-	IsPending     bool
-	CanOverride   bool // blocking && AllowForceOverride
-	IsCommitted   bool
-	IsRejected    bool
-	IsFailed      bool
+	IsPending    bool
+	CanOverride  bool // blocking && AllowForceOverride
+	IsCommitted  bool
+	IsRejected   bool
+	IsFailed     bool
+	Mode         string
+	IsAuto       bool
+	AutoCommits  []commitView
+	CommitsCount int
 }
 
 func statusClass(s string) string {
@@ -173,10 +278,16 @@ func recommendedClass(a string) string {
 }
 
 func buildRunView(run *store.Run, events []store.ApprovalEvent, allowOverride bool) runView {
+	mode := run.Mode
+	if mode == "" {
+		mode = store.ModeManual
+	}
 	v := runView{
 		ID:          run.ID,
 		Status:      string(run.Status),
 		StatusClass: statusClass(string(run.Status)),
+		Mode:        mode,
+		IsAuto:      mode == store.ModeAuto,
 		RepoPath:    run.RepoPath,
 		RepoName:    run.RepoPath,
 		Branch:      run.Branch,
@@ -193,6 +304,10 @@ func buildRunView(run *store.Run, events []store.ApprovalEvent, allowOverride bo
 		IsCommitted:     run.Status == store.StatusCommitted,
 		IsRejected:      run.Status == store.StatusRejected,
 		IsFailed:        run.Status == store.StatusFailed,
+	}
+	if run.CommitsJSON != "" {
+		v.AutoCommits = parseCommitsJSON(run.CommitsJSON)
+		v.CommitsCount = len(v.AutoCommits)
 	}
 	if run.FinalCommitMessage != nil {
 		v.FinalMessage = *run.FinalCommitMessage

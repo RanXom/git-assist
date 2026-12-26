@@ -24,6 +24,36 @@
 <main>
   <div id="flash" class="flash hidden" role="alert"></div>
 
+  {{if .Autopilot}}
+  <section id="autopilot" class="autopilot-bar" aria-label="Autopilot">
+    <div class="auto-main">
+      <div class="auto-head">
+        <span class="badge {{if .Autopilot.Paused}}badge-neutral{{else}}badge-ok{{end}}">{{if .Autopilot.Paused}}AUTOPILOT · PAUSED{{else}}AUTOPILOT · WATCHING{{end}}</span>
+        <span class="mono repo">{{.Autopilot.RepoPath}}</span>
+      </div>
+      <div class="muted small auto-meta">
+        every {{.Autopilot.Interval}} · quiet {{.Autopilot.Quiet}} · push {{if .Autopilot.Push}}on{{else}}off{{end}} · checks {{if .Autopilot.RequireChecks}}required{{else}}optional{{end}}
+      </div>
+      <div class="auto-status">
+        {{if .Autopilot.LastVerdict}}
+          <span class="badge badge-rec-{{.Autopilot.VerdictClass}}">{{.Autopilot.LastVerdict}}</span>
+          <span class="auto-reason">{{.Autopilot.LastReason}}</span>
+        {{else}}
+          <span class="muted">No cycle has run yet — the first one starts immediately.</span>
+        {{end}}
+        <div class="muted small auto-times">
+          {{if .Autopilot.LastTickAt}}last tick {{.Autopilot.LastTickAt}}{{end}}{{if .Autopilot.LastCommitAt}} · last autopilot commit <span class="mono">{{.Autopilot.LastCommitShort}}</span> at {{.Autopilot.LastCommitAt}}{{end}}
+        </div>
+        {{if .Autopilot.LastError}}<div class="err-text">last error: {{.Autopilot.LastError}}</div>{{end}}
+      </div>
+    </div>
+    <div class="auto-actions">
+      <button type="button" class="btn btn-primary" id="auto-tick-btn">Run cycle now</button>
+      <button type="button" class="btn btn-dark-ghost" id="auto-toggle-btn" data-paused="{{.Autopilot.Paused}}">{{if .Autopilot.Paused}}Resume{{else}}Pause{{end}}</button>
+    </div>
+  </section>
+  {{end}}
+
   {{if .Pending}}
   <section id="pending" aria-label="Pending approval">
     <div class="section-head">
@@ -56,7 +86,10 @@
         <tbody>
           {{range .History}}
           <tr>
-            <td><span class="badge badge-{{.StatusClass}}">{{.Status}}</span></td>
+            <td>
+              <span class="badge badge-{{.StatusClass}}">{{.Status}}</span>
+              {{if .IsAuto}}<span class="badge badge-auto">AUTO</span>{{end}}
+            </td>
             <td>
               <div class="mono">{{.RepoName}}</div>
               <div class="muted mono small">{{.Branch}}</div>
@@ -66,7 +99,11 @@
             <td class="mono muted small">{{.UpdatedAt}}</td>
             <td class="notes-cell">
               {{if .ErrorMessage}}<div class="err-text">{{.ErrorMessage}}</div>{{end}}
-              {{if .FinalMessage}}<div class="muted mono small">{{firstLine .FinalMessage}}</div>{{end}}
+              {{if and .IsAuto .AutoCommits}}
+                {{range .AutoCommits}}<div class="muted mono small">{{.Short}} {{.Message}}</div>{{end}}
+              {{else if .FinalMessage}}
+                <div class="muted mono small">{{firstLine .FinalMessage}}</div>
+              {{end}}
             </td>
           </tr>
           {{end}}
@@ -93,6 +130,7 @@
         <span class="sep">/</span>
         <span class="mono">{{.Branch}}</span>
         {{if .Staged}}<span class="badge badge-neutral">staged only</span>{{end}}
+        {{if .IsAuto}}<span class="badge badge-auto">AUTOPILOT ESCALATION</span>{{end}}
       </div>
       <div class="muted small">run <span class="mono">{{.ID}}</span> · created {{.CreatedAt}} UTC</div>
     </div>
