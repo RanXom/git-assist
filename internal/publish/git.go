@@ -121,6 +121,24 @@ func (g *Git) Push(ctx context.Context, branch string) error {
 	return nil
 }
 
+// PushHeadToBranch pushes HEAD to refs/heads/<remoteBranch> on remote without
+// force. Used by autopilot to mirror protected branches to autosave/* instead
+// of pushing to them directly.
+func (g *Git) PushHeadToBranch(ctx context.Context, remote, remoteBranch string) error {
+	if remote == "" {
+		remote = g.remote()
+	}
+	refspec := "HEAD:refs/heads/" + remoteBranch
+	res, err := g.run(ctx, "push", remote, refspec)
+	if err != nil {
+		return err
+	}
+	if res.ExitCode != 0 {
+		return gitutil.Failure([]string{"push", remote, refspec}, res)
+	}
+	return nil
+}
+
 // RemoteURL returns the fetch URL of a remote.
 func (g *Git) RemoteURL(ctx context.Context, remote string) (string, error) {
 	if remote == "" {

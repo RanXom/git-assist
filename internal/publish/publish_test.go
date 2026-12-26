@@ -277,6 +277,44 @@ func TestGitPushToLocalBareRemote(t *testing.T) {
 	}
 }
 
+func TestPushHeadToBranchMirrorsWithoutTouchingProtectedRef(t *testing.T) {
+	r := testutil.NewRepo(t)
+	r.Write("a.txt", "a1\n")
+	r.CommitAll("init")
+
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil {
+		t.Fatalf("init bare: %v\n%s", err, out)
+	}
+	r.Git("remote", "add", "origin", bare)
+
+	g := &Git{Dir: r.Dir, Remote: "origin"}
+	ctx := context.Background()
+	r.Write("a.txt", "a2\n")
+	if err := g.StagePaths(ctx, []string{"a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	tip, err := g.Commit(ctx, "feat: autosave me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := g.PushHeadToBranch(ctx, "origin", "autosave/main"); err != nil {
+		t.Fatalf("PushHeadToBranch: %v", err)
+	}
+	out, err := exec.Command("git", "--git-dir="+bare, "rev-parse", "refs/heads/autosave/main").Output()
+	if err != nil || strings.TrimSpace(string(out)) != tip {
+		t.Fatalf("remote autosave/main = %q, %v; want %q", strings.TrimSpace(string(out)), err, tip)
+	}
+	// The protected ref must NOT have been created/updated on the remote.
+	if err := exec.Command("git", "--git-dir="+bare, "show-ref", "--verify", "--quiet", "refs/heads/main").Run(); err == nil {
+		t.Fatal("PushHeadToBranch must not create refs/heads/main on the remote")
+	}
+	// Local branch is untouched (still main, no upstream required).
+	if got := r.Branch(); got != "main" {
+		t.Errorf("local branch = %q", got)
+	}
+}
+
 func TestGitPushFailureAndBadRemote(t *testing.T) {
 	r := testutil.NewRepo(t)
 	r.Write("a.txt", "a1\n")

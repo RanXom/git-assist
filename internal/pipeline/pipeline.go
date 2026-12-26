@@ -114,6 +114,7 @@ type PrepareRequest struct {
 	CheckCommand    string
 	CheckCommandSet bool // when false, cfg.DefaultCheckCommand is used
 	Actor           string
+	Mode            string // "" | "manual" (default) | "auto" (autopilot escalation)
 	OnProgress      func(step string)
 }
 
@@ -154,12 +155,17 @@ func (p *Pipeline) Prepare(ctx context.Context, req PrepareRequest) (*PrepareRes
 	}
 
 	now := p.now()
+	mode := req.Mode
+	if mode == "" {
+		mode = store.ModeManual
+	}
 	run := &store.Run{
 		ID:              newRunID(),
 		IdempotencyKey:  key,
 		RepoPath:        root,
 		Branch:          raw.Branch,
 		Status:          store.StatusCollected,
+		Mode:            mode,
 		DiffFingerprint: fingerprint,
 		Staged:          req.Staged,
 		// Raw (unredacted) diff is intentionally NOT persisted; it is added

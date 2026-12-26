@@ -33,6 +33,22 @@ func TestDefault(t *testing.T) {
 	if c.LLMModelPath != "" {
 		t.Errorf("LLMModelPath = %q, want empty (derived from DataDir at resolve time)", c.LLMModelPath)
 	}
+	// Autopilot defaults.
+	if c.AutopilotInterval != 300*time.Second || c.AutopilotQuiet != 120*time.Second {
+		t.Errorf("autopilot timing defaults = %v / %v", c.AutopilotInterval, c.AutopilotQuiet)
+	}
+	if !c.AutopilotPush || !c.AutopilotRequireChecks {
+		t.Errorf("autopilot push/checks should default to true: push=%v checks=%v", c.AutopilotPush, c.AutopilotRequireChecks)
+	}
+	if c.AutopilotAutosavePrefix != "autosave/" {
+		t.Errorf("AutopilotAutosavePrefix = %q", c.AutopilotAutosavePrefix)
+	}
+	if strings.Join(c.AutopilotProtectedBranches, ",") != "main,master" {
+		t.Errorf("AutopilotProtectedBranches = %v", c.AutopilotProtectedBranches)
+	}
+	if c.AutopilotEscalateAfterCycles != 3 || c.AutopilotMinChangedLines != 0 {
+		t.Errorf("autopilot escalation/min-lines defaults = %d / %d", c.AutopilotEscalateAfterCycles, c.AutopilotMinChangedLines)
+	}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("default config must validate: %v", err)
 	}
@@ -46,6 +62,9 @@ func clearConfigEnv(t *testing.T) {
 		"LLM_MODE", "LLM_BASE_URL", "LLM_MODEL", "LLM_MODEL_PATH", "LLAMA_SERVER_BIN", "LLM_TIMEOUT_SECONDS",
 		"LLM_CTX", "LLM_MAX_TOKENS", "LLM_PROMPT_MAX_BYTES", "GITHUB_TOKEN", "GITHUB_DEFAULT_BASE_BRANCH",
 		"GITHUB_API_VERSION", "GITHUB_API_BASE", "GIT_REMOTE", "GITHUB_REMOTE", "ALLOW_FORCE_OVERRIDE",
+		"AUTOPILOT_INTERVAL_SECONDS", "AUTOPILOT_QUIET_SECONDS", "AUTOPILOT_PUSH", "AUTOPILOT_REQUIRE_CHECKS",
+		"AUTOPILOT_AUTOSAVE_PREFIX", "AUTOPILOT_PROTECTED_BRANCHES", "AUTOPILOT_ESCALATE_AFTER_CYCLES",
+		"AUTOPILOT_MIN_CHANGED_LINES",
 	} {
 		t.Setenv(k, "")
 	}
@@ -74,6 +93,14 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("GIT_REMOTE", "upstream")
 	t.Setenv("GITHUB_REMOTE", "fork")
 	t.Setenv("ALLOW_FORCE_OVERRIDE", "true")
+	t.Setenv("AUTOPILOT_INTERVAL_SECONDS", "60")
+	t.Setenv("AUTOPILOT_QUIET_SECONDS", "0")
+	t.Setenv("AUTOPILOT_PUSH", "false")
+	t.Setenv("AUTOPILOT_REQUIRE_CHECKS", "false")
+	t.Setenv("AUTOPILOT_AUTOSAVE_PREFIX", "/wip/copy/")
+	t.Setenv("AUTOPILOT_PROTECTED_BRANCHES", " main , release ,, ")
+	t.Setenv("AUTOPILOT_ESCALATE_AFTER_CYCLES", "5")
+	t.Setenv("AUTOPILOT_MIN_CHANGED_LINES", "12")
 
 	c, err := Load()
 	if err != nil {
@@ -103,6 +130,21 @@ func TestLoadOverrides(t *testing.T) {
 	if !c.AllowForceOverride {
 		t.Error("ALLOW_FORCE_OVERRIDE not applied")
 	}
+	if c.AutopilotInterval != 60*time.Second || c.AutopilotQuiet != 0 {
+		t.Errorf("autopilot timing not applied: %v / %v", c.AutopilotInterval, c.AutopilotQuiet)
+	}
+	if c.AutopilotPush || c.AutopilotRequireChecks {
+		t.Errorf("autopilot bools not applied: push=%v checks=%v", c.AutopilotPush, c.AutopilotRequireChecks)
+	}
+	if c.AutopilotAutosavePrefix != "wip/copy/" {
+		t.Errorf("AutopilotAutosavePrefix = %q, want wip/copy/", c.AutopilotAutosavePrefix)
+	}
+	if strings.Join(c.AutopilotProtectedBranches, ",") != "main,release" {
+		t.Errorf("AutopilotProtectedBranches = %v", c.AutopilotProtectedBranches)
+	}
+	if c.AutopilotEscalateAfterCycles != 5 || c.AutopilotMinChangedLines != 12 {
+		t.Errorf("autopilot numbers not applied: %d / %d", c.AutopilotEscalateAfterCycles, c.AutopilotMinChangedLines)
+	}
 }
 
 func TestLoadValidation(t *testing.T) {
@@ -118,6 +160,12 @@ func TestLoadValidation(t *testing.T) {
 		{"bad timeout", map[string]string{"CHECK_TIMEOUT_SECONDS": "nope"}, "invalid integer"},
 		{"zero timeout", map[string]string{"LLM_TIMEOUT_SECONDS": "0"}, "timeouts must be positive"},
 		{"max tokens too big", map[string]string{"LLM_CTX": "2048", "LLM_MAX_TOKENS": "2048"}, "smaller than LLM_CTX"},
+		{"zero interval", map[string]string{"AUTOPILOT_INTERVAL_SECONDS": "0"}, "AUTOPILOT_INTERVAL_SECONDS must be positive"},
+		{"negative quiet", map[string]string{"AUTOPILOT_QUIET_SECONDS": "-1"}, "AUTOPILOT_QUIET_SECONDS must be >= 0"},
+		{"zero escalate", map[string]string{"AUTOPILOT_ESCALATE_AFTER_CYCLES": "0"}, "AUTOPILOT_ESCALATE_AFTER_CYCLES must be >= 1"},
+		{"negative min lines", map[string]string{"AUTOPILOT_MIN_CHANGED_LINES": "-5"}, "AUTOPILOT_MIN_CHANGED_LINES must be >= 0"},
+		{"bad autopilot bool", map[string]string{"AUTOPILOT_PUSH": "sometimes"}, "invalid boolean"},
+		{"empty protected branches", map[string]string{"AUTOPILOT_PROTECTED_BRANCHES": " , "}, "AUTOPILOT_PROTECTED_BRANCHES must list at least one branch"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

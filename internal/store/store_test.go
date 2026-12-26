@@ -2,8 +2,10 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -391,5 +393,218 @@ func TestConcurrentRecordApprovalOnlyOneWins(t *testing.T) {
 	events, _ := st.ListEvents(ctx, "r1")
 	if len(events) != 1 {
 		t.Fatalf("expected exactly 1 event, got %d", len(events))
+	}
+}
+
+func TestMigrationV2UpgradesLegacyDatabase(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+
+	// Hand-build a v1 database (schema without mode/commits_json/autopilot_state).
+	raw, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path))
+	if err != nil {
+		t.Fatalf("open raw: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, migrationV1); err != nil {
+		t.Fatalf("apply v1: %v", err)
+	}
+	if _, err := raw.ExecContext(ctx, "PRAGMA user_version = 1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.ExecContext(ctx, `
+		INSERT INTO update_runs (id, idempotency_key, repo_path, branch, status, created_at, updated_at)
+		VALUES ('legacy-1', 'legacy-key', '/tmp/r', 'main', 'COMMITTED', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+	raw.Close()
+
+	st, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open legacy db: %v", err)
+	}
+	defer st.Close()
+
+	var version int
+	if err := st.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil || version != 2 {
+		t.Fatalf("user_version = %d, err=%v; want 2", version, err)
+	}
+	legacy, err := st.GetRun(ctx, "legacy-1")
+	if err != nil {
+		t.Fatalf("GetRun legacy: %v", err)
+	}
+	if legacy.Mode != ModeManual {
+		t.Errorf("legacy run mode = %q, want manual", legacy.Mode)
+	}
+	if legacy.CommitsJSON != "" {
+		t.Errorf("legacy run commits_json = %q, want empty", legacy.CommitsJSON)
+	}
+	// New table exists and is usable.
+	if a, err := st.GetAutopilotState(ctx, "/tmp/r"); err != nil || a != nil {
+		t.Fatalf("autopilot state on upgraded db = %+v, %v", a, err)
+	}
+	// Reopening is idempotent.
+	_ = st.Close()
+	st2, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer st2.Close()
+	if _, err := st2.GetRun(ctx, "legacy-1"); err != nil {
+		t.Fatalf("GetRun after reopen: %v", err)
+	}
+}
+
+func TestCompleteAutoRunAndEvents(t *testing.T) {
+	ctx := context.Background()
+	st := testStore(t)
+
+	ar := newRun("auto-1", "auto-key-1", StatusSummarized)
+	ar.Mode = ModeAuto
+	mustInsert(t, st, ar)
+
+	commitsJSON := `[{"message":"feat: a","sha":"tipsha","files":["a.txt"]}]`
+	errNote := "push failed: no remote"
+	done, err := st.CompleteAutoRun(ctx, "auto-1", "main", "tipsha", commitsJSON, "feat: a", "verdict=COMMIT; pushed=origin/autosave/main", &errNote, t0.Add(time.Minute))
+	if err != nil {
+		t.Fatalf("CompleteAutoRun: %v", err)
+	}
+	if done.Status != StatusCommitted || done.Mode != ModeAuto {
+		t.Fatalf("status=%q mode=%q", done.Status, done.Mode)
+	}
+	if done.Branch != "main" || done.CommitSHA == nil || *done.CommitSHA != "tipsha" {
+		t.Errorf("branch/sha wrong: %+v", done)
+	}
+	if done.CommitsJSON != commitsJSON {
+		t.Errorf("commits_json = %q", done.CommitsJSON)
+	}
+	if done.FinalCommitMessage == nil || *done.FinalCommitMessage != "feat: a" {
+		t.Errorf("final message = %v", done.FinalCommitMessage)
+	}
+	if done.ErrorMessage == nil || *done.ErrorMessage != errNote {
+		t.Errorf("error note = %v", done.ErrorMessage)
+	}
+	events, err := st.ListEvents(ctx, "auto-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].Action != EventAutoCommit || events[0].Actor != "autopilot" {
+		t.Fatalf("events = %+v", events)
+	}
+	if events[0].Note == nil || !strings.Contains(*events[0].Note, "verdict=COMMIT") {
+		t.Errorf("event note = %v", events[0].Note)
+	}
+
+	// A manual run can never be completed through the auto path.
+	mustInsert(t, st, newRun("manual-1", "manual-key-1", StatusSummarized))
+	var ise *InvalidStateError
+	if _, err := st.CompleteAutoRun(ctx, "manual-1", "main", "x", "[]", "m", "", nil, t0); !errors.As(err, &ise) {
+		t.Fatalf("manual run auto-complete err = %v, want InvalidStateError", err)
+	}
+	// Unknown run.
+	if _, err := st.CompleteAutoRun(ctx, "nope", "main", "x", "[]", "m", "", nil, t0); !errors.Is(err, ErrRunNotFound) {
+		t.Fatalf("unknown run err = %v", err)
+	}
+}
+
+func TestFailAutoRunAndPrepareReset(t *testing.T) {
+	ctx := context.Background()
+	st := testStore(t)
+
+	ar := newRun("auto-1", "auto-key-1", StatusSummarized)
+	ar.Mode = ModeAuto
+	ar.CommitsJSON = `[{"message":"stale"}]`
+	mustInsert(t, st, ar)
+
+	st.FailAutoRun(ctx, "auto-1", "git commit failed", t0.Add(time.Second))
+	failed, _ := st.GetRun(ctx, "auto-1")
+	if failed.Status != StatusFailed || failed.ErrorMessage == nil || *failed.ErrorMessage != "git commit failed" {
+		t.Fatalf("after FailAutoRun: %+v", failed)
+	}
+	// Failing a manual run through the auto path is a no-op.
+	mustInsert(t, st, newRun("manual-1", "manual-key-1", StatusSummarized))
+	st.FailAutoRun(ctx, "manual-1", "x", t0)
+	if m, _ := st.GetRun(ctx, "manual-1"); m.Status != StatusSummarized {
+		t.Errorf("manual run changed by FailAutoRun: %q", m.Status)
+	}
+
+	// Re-preparing the FAILED auto run resets outcome fields (including commits_json).
+	failed.Status = StatusScanned
+	failed.DiffJSON = `{"fresh":true}`
+	failed.UpdatedAt = FormatTime(t0.Add(2 * time.Second))
+	if err := st.SavePrepareState(ctx, failed); err != nil {
+		t.Fatalf("SavePrepareState on failed auto run: %v", err)
+	}
+	got, _ := st.GetRun(ctx, "auto-1")
+	if got.Status != StatusScanned || got.ErrorMessage != nil || got.CommitsJSON != "" || got.Mode != ModeAuto {
+		t.Fatalf("after reset: %+v", got)
+	}
+
+	// FailAutoRun never overwrites a COMMITTED auto run.
+	done := newRun("auto-2", "auto-key-2", StatusSummarized)
+	done.Mode = ModeAuto
+	mustInsert(t, st, done)
+	if _, err := st.CompleteAutoRun(ctx, "auto-2", "main", "sha", "[]", "msg", "", nil, t0); err != nil {
+		t.Fatal(err)
+	}
+	st.FailAutoRun(ctx, "auto-2", "late", t0.Add(time.Second))
+	if c, _ := st.GetRun(ctx, "auto-2"); c.Status != StatusCommitted {
+		t.Errorf("COMMITTED auto run overwritten: %q", c.Status)
+	}
+}
+
+func TestAutopilotStateRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	st := testStore(t)
+
+	if got, err := st.GetAutopilotState(ctx, "/tmp/demo"); err != nil || got != nil {
+		t.Fatalf("missing state = %+v, %v; want nil, nil", got, err)
+	}
+
+	want := &AutopilotState{
+		RepoPath:             "/tmp/demo",
+		Paused:               true,
+		LastTickAt:           FormatTime(t0),
+		LastFingerprint:      "fp-1",
+		StableSince:          FormatTime(t0.Add(-time.Minute)),
+		CyclesSeen:           3,
+		WaitStreak:           2,
+		LastVerdict:          "WAIT",
+		LastReason:           "checks failing",
+		LastError:            "boom",
+		LastRunID:            "run-1",
+		LastCommitSHA:        "abc1234",
+		LastCommitAt:         FormatTime(t0.Add(-time.Hour)),
+		EscalatedFingerprint: "fp-esc",
+		UpdatedAt:            FormatTime(t0),
+	}
+	if err := st.SaveAutopilotState(ctx, want); err != nil {
+		t.Fatalf("SaveAutopilotState: %v", err)
+	}
+	got, err := st.GetAutopilotState(ctx, "/tmp/demo")
+	if err != nil || got == nil {
+		t.Fatalf("GetAutopilotState: %+v, %v", got, err)
+	}
+	if *got != *want {
+		t.Fatalf("state mismatch:\n got=%+v\nwant=%+v", *got, *want)
+	}
+
+	// Upsert path: pause flag flips.
+	want.Paused = false
+	want.LastVerdict = "IDLE"
+	if err := st.SaveAutopilotState(ctx, want); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+	got, _ = st.GetAutopilotState(ctx, "/tmp/demo")
+	if got.Paused || got.LastVerdict != "IDLE" {
+		t.Fatalf("upsert not applied: %+v", got)
+	}
+
+	// A second repo is independent.
+	other := &AutopilotState{RepoPath: "/tmp/other", UpdatedAt: FormatTime(t0)}
+	if err := st.SaveAutopilotState(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := st.GetAutopilotState(ctx, "/tmp/demo"); a == nil || a.RepoPath != "/tmp/demo" {
+		t.Errorf("first repo state lost: %+v", a)
 	}
 }

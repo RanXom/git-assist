@@ -69,6 +69,16 @@ type Config struct {
 	GitHubAPIBase        string
 	GitRemote            string
 	GitHubRemote         string // remote whose URL identifies the GitHub repo for PRs (default: GitRemote)
+
+	// Autopilot (autonomous commit/push mode)
+	AutopilotInterval            time.Duration
+	AutopilotQuiet               time.Duration
+	AutopilotPush                bool
+	AutopilotRequireChecks       bool
+	AutopilotAutosavePrefix      string
+	AutopilotProtectedBranches   []string
+	AutopilotEscalateAfterCycles int
+	AutopilotMinChangedLines     int
 }
 
 // Default returns built-in defaults with no environment applied.
@@ -100,6 +110,15 @@ func Default() Config {
 		GitHubAPIBase:       "https://api.github.com",
 		GitRemote:           "origin",
 		GitHubRemote:        "",
+
+		AutopilotInterval:            300 * time.Second,
+		AutopilotQuiet:               120 * time.Second,
+		AutopilotPush:                true,
+		AutopilotRequireChecks:       true,
+		AutopilotAutosavePrefix:      "autosave/",
+		AutopilotProtectedBranches:   []string{"main", "master"},
+		AutopilotEscalateAfterCycles: 3,
+		AutopilotMinChangedLines:     0,
 	}
 }
 
@@ -143,10 +162,43 @@ func Load() (Config, error) {
 	if c.LLMPromptMaxBytes, err = envInt("LLM_PROMPT_MAX_BYTES", c.LLMPromptMaxBytes); err != nil {
 		return c, err
 	}
+	if c.AutopilotInterval, err = envSeconds("AUTOPILOT_INTERVAL_SECONDS", c.AutopilotInterval); err != nil {
+		return c, err
+	}
+	if c.AutopilotQuiet, err = envSeconds("AUTOPILOT_QUIET_SECONDS", c.AutopilotQuiet); err != nil {
+		return c, err
+	}
+	if c.AutopilotPush, err = envBool("AUTOPILOT_PUSH", c.AutopilotPush); err != nil {
+		return c, err
+	}
+	if c.AutopilotRequireChecks, err = envBool("AUTOPILOT_REQUIRE_CHECKS", c.AutopilotRequireChecks); err != nil {
+		return c, err
+	}
+	if c.AutopilotEscalateAfterCycles, err = envInt("AUTOPILOT_ESCALATE_AFTER_CYCLES", c.AutopilotEscalateAfterCycles); err != nil {
+		return c, err
+	}
+	if c.AutopilotMinChangedLines, err = envInt("AUTOPILOT_MIN_CHANGED_LINES", c.AutopilotMinChangedLines); err != nil {
+		return c, err
+	}
+	if prefix := strings.Trim(envString("AUTOPILOT_AUTOSAVE_PREFIX", c.AutopilotAutosavePrefix), "/"); prefix != "" {
+		c.AutopilotAutosavePrefix = prefix + "/"
+	}
+	c.AutopilotProtectedBranches = splitCSV(envString("AUTOPILOT_PROTECTED_BRANCHES", strings.Join(c.AutopilotProtectedBranches, ",")))
 	if err := c.Validate(); err != nil {
 		return c, err
 	}
 	return c, nil
+}
+
+func splitCSV(s string) []string {
+	parts := strings.Split(s, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // Validate checks the resolved configuration for obviously invalid values.
@@ -170,6 +222,24 @@ func (c Config) Validate() error {
 	}
 	if c.DBPath == "" {
 		return fmt.Errorf("APP_DB_PATH must not be empty")
+	}
+	if c.AutopilotInterval <= 0 {
+		return fmt.Errorf("AUTOPILOT_INTERVAL_SECONDS must be positive")
+	}
+	if c.AutopilotQuiet < 0 {
+		return fmt.Errorf("AUTOPILOT_QUIET_SECONDS must be >= 0")
+	}
+	if c.AutopilotEscalateAfterCycles < 1 {
+		return fmt.Errorf("AUTOPILOT_ESCALATE_AFTER_CYCLES must be >= 1")
+	}
+	if c.AutopilotMinChangedLines < 0 {
+		return fmt.Errorf("AUTOPILOT_MIN_CHANGED_LINES must be >= 0")
+	}
+	if strings.Trim(c.AutopilotAutosavePrefix, "/") == "" {
+		return fmt.Errorf("AUTOPILOT_AUTOSAVE_PREFIX must not be empty")
+	}
+	if len(c.AutopilotProtectedBranches) == 0 {
+		return fmt.Errorf("AUTOPILOT_PROTECTED_BRANCHES must list at least one branch")
 	}
 	return nil
 }
