@@ -222,8 +222,10 @@ func (c *Controller) failEscalate(ctx context.Context, st *store.AutopilotState,
 }
 
 // pushCommitted pushes the freshly created commits. Protected branches are
-// never pushed directly: the commits are mirrored to <autosavePrefix><branch>
-// instead. Non-protected branches are pushed fast-forward to their upstream.
+// never pushed by default: the commits are mirrored to
+// <autosavePrefix><branch> instead. Non-protected branches are pushed
+// fast-forward to their upstream, and with PushProtected enabled protected
+// branches are pushed directly like any other branch. Nothing here ever forces.
 func (c *Controller) pushCommitted(ctx context.Context, g *publish.Git, branch string) (string, error) {
 	remote := c.cfg.GitRemote
 	if remote == "" {
@@ -231,7 +233,7 @@ func (c *Controller) pushCommitted(ctx context.Context, g *publish.Git, branch s
 	}
 	pushCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	if c.isProtectedBranch(branch) {
+	if c.isProtectedBranch(branch) && !c.ctl.PushProtected {
 		remoteBranch := strings.TrimSuffix(c.ctl.AutosavePrefix, "/") + "/" + branch
 		if err := g.PushHeadToBranch(pushCtx, remote, remoteBranch); err != nil {
 			return "", err

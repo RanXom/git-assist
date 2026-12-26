@@ -389,6 +389,22 @@ func TestCLIAutopilotTickStatusAndEscalation(t *testing.T) {
 	}
 }
 
+func TestCLIAutopilotPushProtectedStatus(t *testing.T) {
+	env := newCLIEnv(t, map[string]string{"AUTOPILOT_PUSH_PROTECTED": "true"})
+	out, err := runCLI(t, "autopilot", "status", "--repo", env.repo.Dir)
+	if err != nil {
+		t.Fatalf("status: %v\n%s", err, out)
+	}
+	for _, want := range []string{"direct push allowed to main, master", "Push"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status output missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "autosave/") {
+		t.Errorf("direct-push status should not mention autosave mirror:\n%s", out)
+	}
+}
+
 func TestCLIEmptyStateAndErrors(t *testing.T) {
 	env := newCLIEnv(t, nil)
 	out, err := runCLI(t, "status")

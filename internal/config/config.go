@@ -74,6 +74,7 @@ type Config struct {
 	AutopilotInterval            time.Duration
 	AutopilotQuiet               time.Duration
 	AutopilotPush                bool
+	AutopilotPushProtected       bool // allow direct pushes to protected branches (no autosave mirror)
 	AutopilotRequireChecks       bool
 	AutopilotAutosavePrefix      string
 	AutopilotProtectedBranches   []string
@@ -114,6 +115,7 @@ func Default() Config {
 		AutopilotInterval:            300 * time.Second,
 		AutopilotQuiet:               120 * time.Second,
 		AutopilotPush:                true,
+		AutopilotPushProtected:       false,
 		AutopilotRequireChecks:       true,
 		AutopilotAutosavePrefix:      "autosave/",
 		AutopilotProtectedBranches:   []string{"main", "master"},
@@ -169,6 +171,9 @@ func Load() (Config, error) {
 		return c, err
 	}
 	if c.AutopilotPush, err = envBool("AUTOPILOT_PUSH", c.AutopilotPush); err != nil {
+		return c, err
+	}
+	if c.AutopilotPushProtected, err = envBool("AUTOPILOT_PUSH_PROTECTED", c.AutopilotPushProtected); err != nil {
 		return c, err
 	}
 	if c.AutopilotRequireChecks, err = envBool("AUTOPILOT_REQUIRE_CHECKS", c.AutopilotRequireChecks); err != nil {

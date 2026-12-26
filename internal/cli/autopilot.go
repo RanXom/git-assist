@@ -16,11 +16,12 @@ import (
 )
 
 type autopilotFlags struct {
-	repo     string
-	check    string
-	interval time.Duration
-	quiet    time.Duration
-	push     bool
+	repo          string
+	check         string
+	interval      time.Duration
+	quiet         time.Duration
+	push          bool
+	pushProtected bool
 }
 
 func newAutopilotCmd() *cobra.Command {
@@ -41,6 +42,7 @@ func addAutopilotFlags(cmd *cobra.Command, f *autopilotFlags) {
 	cmd.Flags().DurationVar(&f.interval, "interval", 0, "cycle interval (default AUTOPILOT_INTERVAL_SECONDS, 5m)")
 	cmd.Flags().DurationVar(&f.quiet, "quiet", 0, "quiet period before committing (default AUTOPILOT_QUIET_SECONDS, 2m); 0 = commit on first stable detection")
 	cmd.Flags().BoolVar(&f.push, "push", false, "push after committing (default AUTOPILOT_PUSH; use --push=false to disable)")
+	cmd.Flags().BoolVar(&f.pushProtected, "push-protected", false, "push protected branches (main/master) directly instead of mirroring to autosave/<branch> (default AUTOPILOT_PUSH_PROTECTED=false)")
 	cmd.Flags().StringVar(&f.check, "check", "", "check command overriding DEFAULT_CHECK_COMMAND (pass --check \"\" to skip checks)")
 }
 
@@ -61,6 +63,9 @@ func (f *autopilotFlags) apply(cmd *cobra.Command, cfg config.Config) (autopilot
 	}
 	if cmd.Flags().Changed("push") {
 		ctl.Push = f.push
+	}
+	if cmd.Flags().Changed("push-protected") {
+		ctl.PushProtected = f.pushProtected
 	}
 	if cmd.Flags().Changed("check") {
 		ctl.CheckCommand = strings.TrimSpace(f.check)

@@ -40,6 +40,9 @@ func TestDefault(t *testing.T) {
 	if !c.AutopilotPush || !c.AutopilotRequireChecks {
 		t.Errorf("autopilot push/checks should default to true: push=%v checks=%v", c.AutopilotPush, c.AutopilotRequireChecks)
 	}
+	if c.AutopilotPushProtected {
+		t.Error("AutopilotPushProtected must default to false (protected branches mirror to autosave/*)")
+	}
 	if c.AutopilotAutosavePrefix != "autosave/" {
 		t.Errorf("AutopilotAutosavePrefix = %q", c.AutopilotAutosavePrefix)
 	}
@@ -62,7 +65,7 @@ func clearConfigEnv(t *testing.T) {
 		"LLM_MODE", "LLM_BASE_URL", "LLM_MODEL", "LLM_MODEL_PATH", "LLAMA_SERVER_BIN", "LLM_TIMEOUT_SECONDS",
 		"LLM_CTX", "LLM_MAX_TOKENS", "LLM_PROMPT_MAX_BYTES", "GITHUB_TOKEN", "GITHUB_DEFAULT_BASE_BRANCH",
 		"GITHUB_API_VERSION", "GITHUB_API_BASE", "GIT_REMOTE", "GITHUB_REMOTE", "ALLOW_FORCE_OVERRIDE",
-		"AUTOPILOT_INTERVAL_SECONDS", "AUTOPILOT_QUIET_SECONDS", "AUTOPILOT_PUSH", "AUTOPILOT_REQUIRE_CHECKS",
+		"AUTOPILOT_INTERVAL_SECONDS", "AUTOPILOT_QUIET_SECONDS", "AUTOPILOT_PUSH", "AUTOPILOT_PUSH_PROTECTED", "AUTOPILOT_REQUIRE_CHECKS",
 		"AUTOPILOT_AUTOSAVE_PREFIX", "AUTOPILOT_PROTECTED_BRANCHES", "AUTOPILOT_ESCALATE_AFTER_CYCLES",
 		"AUTOPILOT_MIN_CHANGED_LINES",
 	} {
@@ -96,6 +99,7 @@ func TestLoadOverrides(t *testing.T) {
 	t.Setenv("AUTOPILOT_INTERVAL_SECONDS", "60")
 	t.Setenv("AUTOPILOT_QUIET_SECONDS", "0")
 	t.Setenv("AUTOPILOT_PUSH", "false")
+	t.Setenv("AUTOPILOT_PUSH_PROTECTED", "true")
 	t.Setenv("AUTOPILOT_REQUIRE_CHECKS", "false")
 	t.Setenv("AUTOPILOT_AUTOSAVE_PREFIX", "/wip/copy/")
 	t.Setenv("AUTOPILOT_PROTECTED_BRANCHES", " main , release ,, ")
@@ -135,6 +139,9 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if c.AutopilotPush || c.AutopilotRequireChecks {
 		t.Errorf("autopilot bools not applied: push=%v checks=%v", c.AutopilotPush, c.AutopilotRequireChecks)
+	}
+	if !c.AutopilotPushProtected {
+		t.Error("AUTOPILOT_PUSH_PROTECTED not applied")
 	}
 	if c.AutopilotAutosavePrefix != "wip/copy/" {
 		t.Errorf("AutopilotAutosavePrefix = %q, want wip/copy/", c.AutopilotAutosavePrefix)

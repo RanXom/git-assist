@@ -42,6 +42,7 @@ type Config struct {
 	Interval            time.Duration
 	Quiet               time.Duration
 	Push                bool
+	PushProtected       bool // push protected branches directly instead of mirroring to autosave/<branch>
 	RequireChecks       bool
 	CheckCommand        string
 	EscalateAfterCycles int
@@ -56,6 +57,7 @@ func ConfigFrom(cfg config.Config) Config {
 		Interval:            cfg.AutopilotInterval,
 		Quiet:               cfg.AutopilotQuiet,
 		Push:                cfg.AutopilotPush,
+		PushProtected:       cfg.AutopilotPushProtected,
 		RequireChecks:       cfg.AutopilotRequireChecks,
 		CheckCommand:        cfg.DefaultCheckCommand,
 		EscalateAfterCycles: cfg.AutopilotEscalateAfterCycles,
@@ -93,6 +95,7 @@ type Status struct {
 	IntervalSeconds     int      `json:"interval_seconds"`
 	QuietSeconds        int      `json:"quiet_seconds"`
 	Push                bool     `json:"push"`
+	PushProtected       bool     `json:"push_protected"`
 	RequireChecks       bool     `json:"require_checks"`
 	ProtectedBranches   []string `json:"protected_branches"`
 	AutosavePrefix      string   `json:"autosave_prefix"`
@@ -480,6 +483,7 @@ func (c *Controller) Status(ctx context.Context) (*Status, error) {
 		IntervalSeconds:     int(c.ctl.Interval.Seconds()),
 		QuietSeconds:        int(c.ctl.Quiet.Seconds()),
 		Push:                c.ctl.Push,
+		PushProtected:       c.ctl.PushProtected,
 		RequireChecks:       c.ctl.RequireChecks,
 		ProtectedBranches:   append([]string(nil), c.ctl.ProtectedBranches...),
 		AutosavePrefix:      c.ctl.AutosavePrefix,

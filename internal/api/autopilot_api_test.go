@@ -158,7 +158,7 @@ func TestAutopilotStatusTickPauseResumeAndDashboard(t *testing.T) {
 	fake := &fakeAutopilot{
 		status: autopilot.Status{
 			Exists: true, RepoPath: "/tmp/watched-repo", Paused: false,
-			IntervalSeconds: 300, QuietSeconds: 120, Push: true, RequireChecks: true,
+			IntervalSeconds: 300, QuietSeconds: 120, Push: true, PushProtected: true, RequireChecks: true,
 			ProtectedBranches: []string{"main", "master"}, AutosavePrefix: "autosave/",
 			EscalateAfterCycles: 3,
 			LastTickAt:          "2026-12-26T10:00:00.000Z",
@@ -192,7 +192,7 @@ func TestAutopilotStatusTickPauseResumeAndDashboard(t *testing.T) {
 		t.Fatalf("decode: %v", err)
 	}
 	if !stResp.Autopilot.Exists || stResp.Autopilot.RepoPath != "/tmp/watched-repo" || stResp.Autopilot.IntervalSeconds != 300 ||
-		stResp.Autopilot.QuietSeconds != 120 || !stResp.Autopilot.Push || !stResp.Autopilot.RequireChecks {
+		stResp.Autopilot.QuietSeconds != 120 || !stResp.Autopilot.Push || !stResp.Autopilot.PushProtected || !stResp.Autopilot.RequireChecks {
 		t.Errorf("autopilot status = %+v", stResp.Autopilot)
 	}
 	if stResp.Autopilot.LastVerdict != "WAIT" || stResp.Autopilot.LastReason == "" || stResp.Autopilot.LastCommitSHA == "" {
@@ -203,6 +203,9 @@ func TestAutopilotStatusTickPauseResumeAndDashboard(t *testing.T) {
 	}
 	if _, ok := stResp.RecentRuns[0]["diff"]; ok {
 		t.Error("recent_runs should be slim DTOs without diff")
+	}
+	if _, ok := stResp.RecentRuns[0]["events"]; ok {
+		t.Error("recent_runs should be slim DTOs without events")
 	}
 
 	// POST /autopilot/tick
@@ -248,7 +251,7 @@ func TestAutopilotStatusTickPauseResumeAndDashboard(t *testing.T) {
 	html := string(htmlBytes)
 	for _, want := range []string{
 		`id="autopilot"`, "AUTOPILOT · WATCHING", "/tmp/watched-repo", "every 5m0s", "quiet 2m0s",
-		"push on", "checks required", "Run cycle now", "Pause", "waiting for quiet period",
+		"push on · direct push to main, master", "checks required", "Run cycle now", "Pause", "waiting for quiet period",
 		`class="badge badge-auto">AUTO</span>`, "feat: first auto commit", "docs: second auto commit",
 	} {
 		if !strings.Contains(html, want) {

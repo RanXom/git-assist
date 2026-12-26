@@ -548,7 +548,11 @@ func renderAutopilotStatus(st *autopilot.Status) string {
 	lines = append(lines, kv("Checks", checks))
 	push := "off"
 	if st.Push {
-		push = "on · protected (" + strings.Join(st.ProtectedBranches, ", ") + ") → " + st.AutosavePrefix + "<branch>"
+		if st.PushProtected {
+			push = "on · direct push allowed to " + strings.Join(st.ProtectedBranches, ", ") + " (fast-forward, never forced)"
+		} else {
+			push = "on · protected (" + strings.Join(st.ProtectedBranches, ", ") + ") → " + st.AutosavePrefix + "<branch>; other branches push to upstream"
+		}
 	}
 	lines = append(lines, kv("Push", push))
 	lines = append(lines, kv("Escalate", fmt.Sprintf("after %d stable cycle(s); min changed lines %d", st.EscalateAfterCycles, st.MinChangedLines)))

@@ -534,6 +534,45 @@ func TestPushProtectedBranchMirrorsToAutosaveRef(t *testing.T) {
 	}
 }
 
+func TestPushProtectedBranchDirectlyWhenAllowed(t *testing.T) {
+	env := newAutoEnv(t, nil, func(c *Config) {
+		c.Quiet = 0
+		c.Push = true
+		c.PushProtected = true
+	})
+	bare := filepath.Join(t.TempDir(), "remote.git")
+	if out, err := exec.Command("git", "init", "-q", "--bare", bare).CombinedOutput(); err != nil {
+		t.Fatalf("init bare: %v\n%s", err, out)
+	}
+	env.repo.Git("remote", "add", "origin", bare)
+	env.repo.Git("push", "-q", "-u", "origin", "main")
+	env.modifySingle()
+
+	res := env.cycle()
+	if res.Action != "committed" || res.Commits != 1 {
+		t.Fatalf("cycle = %+v", res)
+	}
+	if res.PushedTo != "origin/main" {
+		t.Errorf("PushedTo = %q, want origin/main", res.PushedTo)
+	}
+	if res.PushError != "" {
+		t.Errorf("PushError = %q", res.PushError)
+	}
+	out, err := exec.Command("git", "--git-dir="+bare, "rev-parse", "refs/heads/main").Output()
+	if err != nil || strings.TrimSpace(string(out)) != res.CommitSHAs[0] {
+		t.Fatalf("remote main = %q, err=%v; want %q", strings.TrimSpace(string(out)), err, res.CommitSHAs[0])
+	}
+	// With direct pushes allowed, no autosave mirror ref is created.
+	if err := exec.Command("git", "--git-dir="+bare, "show-ref", "--verify", "--quiet", "refs/heads/autosave/main").Run(); err == nil {
+		t.Error("autosave/main should not be created when PushProtected is enabled")
+	}
+	// Status exposes the policy.
+	st, err := env.ctl.Status(context.Background())
+	if err != nil || !st.Push || !st.PushProtected {
+		t.Errorf("status = %+v, %v; want push=true push_protected=true", st, err)
+	}
+}
+
 func TestPushNonProtectedBranchPushesBranch(t *testing.T) {
 	env := newAutoEnv(t, nil, func(c *Config) {
 		c.Quiet = 0

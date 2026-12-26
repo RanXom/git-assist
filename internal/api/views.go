@@ -94,7 +94,7 @@ type autoView struct {
 	Paused          bool
 	Interval        string
 	Quiet           string
-	Push            bool
+	PushNote        string
 	RequireChecks   bool
 	LastTickAt      string
 	LastVerdict     string
@@ -121,12 +121,20 @@ func buildAutoView(st *autopilot.Status) *autoView {
 	if st == nil {
 		return nil
 	}
+	pushNote := "off"
+	if st.Push {
+		if st.PushProtected {
+			pushNote = "on · direct push to " + strings.Join(st.ProtectedBranches, ", ")
+		} else {
+			pushNote = "on · " + strings.Join(st.ProtectedBranches, ", ") + " mirrored to " + st.AutosavePrefix + "<branch>"
+		}
+	}
 	return &autoView{
 		RepoPath:        st.RepoPath,
 		Paused:          st.Paused,
 		Interval:        (time.Duration(st.IntervalSeconds) * time.Second).String(),
 		Quiet:           (time.Duration(st.QuietSeconds) * time.Second).String(),
-		Push:            st.Push,
+		PushNote:        pushNote,
 		RequireChecks:   st.RequireChecks,
 		LastTickAt:      st.LastTickAt,
 		LastVerdict:     st.LastVerdict,

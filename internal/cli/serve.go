@@ -23,13 +23,14 @@ import (
 )
 
 type serveOptions struct {
-	host      string
-	port      int
-	watchRepo string
-	interval  time.Duration
-	quiet     time.Duration
-	push      bool
-	check     string
+	host          string
+	port          int
+	watchRepo     string
+	interval      time.Duration
+	quiet         time.Duration
+	push          bool
+	pushProtected bool
+	check         string
 }
 
 func newServeCmd() *cobra.Command {
@@ -73,6 +74,9 @@ func newServeCmd() *cobra.Command {
 			}
 			if cmd.Flags().Changed("push") {
 				autoCfg.Push = opts.push
+			}
+			if cmd.Flags().Changed("push-protected") {
+				autoCfg.PushProtected = opts.pushProtected
 			}
 			if cmd.Flags().Changed("check") {
 				autoCfg.CheckCommand = strings.TrimSpace(opts.check)
@@ -159,6 +163,7 @@ func newServeCmd() *cobra.Command {
 	cmd.Flags().DurationVar(&opts.interval, "interval", 0, "autopilot cycle interval (default AUTOPILOT_INTERVAL_SECONDS, 5m)")
 	cmd.Flags().DurationVar(&opts.quiet, "quiet", 0, "autopilot quiet period before committing (default AUTOPILOT_QUIET_SECONDS, 2m); 0 = commit on first stable detection")
 	cmd.Flags().BoolVar(&opts.push, "push", false, "autopilot pushes after committing (default AUTOPILOT_PUSH; use --push=false to disable)")
+	cmd.Flags().BoolVar(&opts.pushProtected, "push-protected", false, "autopilot pushes protected branches (main/master) directly instead of mirroring to autosave/<branch> (default AUTOPILOT_PUSH_PROTECTED=false)")
 	cmd.Flags().StringVar(&opts.check, "check", "", "check command for autopilot cycles (default DEFAULT_CHECK_COMMAND; --check \"\" skips checks)")
 	return cmd
 }
@@ -190,5 +195,8 @@ func pushSummary(c autopilot.Config) string {
 	if !c.Push {
 		return "off (commits stay local)"
 	}
-	return "on · protected branches (" + strings.Join(c.ProtectedBranches, ", ") + ") mirror to " + c.AutosavePrefix + "<branch>"
+	if c.PushProtected {
+		return "on · direct push allowed to " + strings.Join(c.ProtectedBranches, ", ") + " (fast-forward, never forced)"
+	}
+	return "on · protected branches (" + strings.Join(c.ProtectedBranches, ", ") + ") mirror to " + c.AutosavePrefix + "<branch>; other branches push to upstream"
 }

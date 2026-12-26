@@ -32,7 +32,7 @@
         <span class="mono repo">{{.Autopilot.RepoPath}}</span>
       </div>
       <div class="muted small auto-meta">
-        every {{.Autopilot.Interval}} · quiet {{.Autopilot.Quiet}} · push {{if .Autopilot.Push}}on{{else}}off{{end}} · checks {{if .Autopilot.RequireChecks}}required{{else}}optional{{end}}
+        every {{.Autopilot.Interval}} · quiet {{.Autopilot.Quiet}} · push {{.Autopilot.PushNote}} · checks {{if .Autopilot.RequireChecks}}required{{else}}optional{{end}}
       </div>
       <div class="auto-status">
         {{if .Autopilot.LastVerdict}}
