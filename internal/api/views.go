@@ -25,11 +25,11 @@ type runDTO struct {
 	Draft              json.RawMessage       `json:"draft,omitempty"`
 	Commits            json.RawMessage       `json:"commits,omitempty"`
 	FinalCommitMessage *string               `json:"final_commit_message"`
-	CommitSHA          *string              `json:"commit_sha"`
-	PRURL              *string              `json:"pr_url"`
-	ErrorMessage       *string              `json:"error_message"`
+	CommitSHA          *string               `json:"commit_sha"`
+	PRURL              *string               `json:"pr_url"`
+	ErrorMessage       *string               `json:"error_message"`
 	Events             []store.ApprovalEvent `json:"events,omitempty"`
-	AlreadyDone        *bool                `json:"already_done,omitempty"`
+	AlreadyDone        *bool                 `json:"already_done,omitempty"`
 }
 
 func rawOrNull(s string) json.RawMessage {

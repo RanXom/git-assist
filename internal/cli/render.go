@@ -1,35 +1,38 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/lipgloss/table"
 
+	"git-assist/internal/autopilot"
 	"git-assist/internal/pipeline"
 	"git-assist/internal/schema"
 	"git-assist/internal/store"
 )
 
 var (
-	styleTitle    = lipgloss.NewStyle().Bold(true)
-	styleSection  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	styleMuted    = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
-	styleKey      = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
-	styleOK       = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	styleWarn     = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
-	styleErr      = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-	styleAdd      = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
-	styleDel      = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
-	styleInfo     = lipgloss.NewStyle().Foreground(lipgloss.Color("111"))
-	styleAccent   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
-	stylePanel    = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("240")).Padding(1, 2)
-	styleBadgeOK  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
-	styleBadgeWarn = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
-	styleBadgeErr = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
-	styleBadgeInfo = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("111"))
+	styleTitle      = lipgloss.NewStyle().Bold(true)
+	styleSection    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	styleMuted      = lipgloss.NewStyle().Foreground(lipgloss.Color("245"))
+	styleKey        = lipgloss.NewStyle().Foreground(lipgloss.Color("244"))
+	styleOK         = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	styleWarn       = lipgloss.NewStyle().Foreground(lipgloss.Color("214"))
+	styleErr        = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	styleAdd        = lipgloss.NewStyle().Foreground(lipgloss.Color("42"))
+	styleDel        = lipgloss.NewStyle().Foreground(lipgloss.Color("203"))
+	styleInfo       = lipgloss.NewStyle().Foreground(lipgloss.Color("111"))
+	styleAccent     = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("212"))
+	stylePanel      = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(lipgloss.Color("240")).Padding(1, 2)
+	styleBadgeOK    = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("42"))
+	styleBadgeWarn  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("214"))
+	styleBadgeErr   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("203"))
+	styleBadgeInfo  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("111"))
 	styleBadgeMuted = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("245"))
 )
 
@@ -191,7 +194,11 @@ func renderRunDetail(run *store.Run, events []store.ApprovalEvent) string {
 	draft, _ := run.Draft()
 
 	var b strings.Builder
-	b.WriteString(statusBadge(run.Status) + "  " + styleMuted.Render("run ") + run.ID + "\n")
+	header := statusBadge(run.Status)
+	if run.Mode == store.ModeAuto {
+		header += "  " + styleBadgeInfo.Render("AUTOPILOT")
+	}
+	b.WriteString(header + "  " + styleMuted.Render("run ") + run.ID + "\n")
 	b.WriteString(kv("Repo", run.RepoPath) + "\n")
 	branch := run.Branch
 	if run.Staged {
@@ -285,6 +292,21 @@ func renderRunDetail(run *store.Run, events []store.ApprovalEvent) string {
 		}
 		b.WriteString(kv("Risk flags", flags) + "\n")
 		b.WriteString(kv("Action", actionBadge(draft.RecommendedAction)+styleMuted.Render(" (advisory)")) + "\n\n")
+	}
+
+	if strings.TrimSpace(run.CommitsJSON) != "" {
+		var commits []struct {
+			Message string   `json:"message"`
+			SHA     string   `json:"sha"`
+			Files   []string `json:"files"`
+		}
+		if err := json.Unmarshal([]byte(run.CommitsJSON), &commits); err == nil && len(commits) > 0 {
+			b.WriteString(styleSection.Render("AUTO COMMITS") + "\n")
+			for _, c := range commits {
+				fmt.Fprintf(&b, "  %s  %s  %s\n", styleMuted.Render(shortSHA(c.SHA)), firstLine(c.Message), styleMuted.Render(fmt.Sprintf("(%d file(s))", len(c.Files))))
+			}
+			b.WriteString("\n")
+		}
 	}
 
 	if run.FinalCommitMessage != nil || run.CommitSHA != nil || run.PRURL != nil || run.ErrorMessage != nil {
@@ -410,5 +432,151 @@ func renderRejectedPanel(run *store.Run, reason string) string {
 		lines = append(lines, kv("Reason", reason))
 	}
 	lines = append(lines, "", styleMuted.Render("Nothing was committed. Run prepare again to create a new update."))
+	return box(strings.Join(lines, "\n")) + "\n"
+}
+
+// ---------------------------------------------------------------------------
+// Autopilot rendering
+// ---------------------------------------------------------------------------
+
+func autopilotVerdictBadge(v string) string {
+	switch v {
+	case "COMMIT", "SPLIT":
+		return styleBadgeOK.Render("✔ " + v)
+	case "ESCALATE":
+		return styleBadgeWarn.Render("⚠ ESCALATE")
+	case "WAIT":
+		return styleBadgeWarn.Render("… WAIT")
+	case "IDLE":
+		return styleBadgeMuted.Render("· IDLE")
+	case "PAUSED":
+		return styleBadgeMuted.Render("‖ PAUSED")
+	default:
+		if v == "" {
+			return styleBadgeMuted.Render("· —")
+		}
+		return styleBadgeMuted.Render(v)
+	}
+}
+
+func timeOfTimestamp(ts string) string {
+	if len(ts) >= 19 {
+		return ts[11:19]
+	}
+	return ts
+}
+
+// renderAutopilotLine renders one line per cycle for `autopilot run` / serve.
+func renderAutopilotLine(res *autopilot.Result) string {
+	line := styleMuted.Render(timeOfTimestamp(res.At)) + "  " + autopilotVerdictBadge(res.Verdict) + "  " + res.Reason
+	if res.RunID != "" {
+		line += styleMuted.Render("  run " + shortID(res.RunID))
+	}
+	if len(res.CommitSHAs) > 0 {
+		shorts := make([]string, len(res.CommitSHAs))
+		for i, s := range res.CommitSHAs {
+			shorts[i] = shortSHA(s)
+		}
+		line += "  " + styleAccent.Render(strings.Join(shorts, " "))
+	}
+	if res.PushedTo != "" {
+		line += "  " + styleOK.Render("pushed → "+res.PushedTo)
+	}
+	if res.PushError != "" {
+		line += "  " + styleWarn.Render(res.PushError)
+	}
+	return line
+}
+
+// renderAutopilotResult renders the outcome of `autopilot tick`.
+func renderAutopilotResult(res *autopilot.Result, st *autopilot.Status) string {
+	lines := []string{styleTitle.Render("Autopilot cycle"), ""}
+	lines = append(lines, kv("Verdict", autopilotVerdictBadge(res.Verdict)+"  "+styleMuted.Render("("+res.Action+")")))
+	if res.Reason != "" {
+		lines = append(lines, kv("Reason", res.Reason))
+	}
+	if res.RunID != "" {
+		lines = append(lines, kv("Run", res.RunID))
+	}
+	if res.Commits > 0 {
+		shorts := make([]string, len(res.CommitSHAs))
+		for i, s := range res.CommitSHAs {
+			shorts[i] = shortSHA(s)
+		}
+		lines = append(lines, kv("Commits", fmt.Sprintf("%d  %s", res.Commits, strings.Join(shorts, " "))))
+	}
+	if res.PushedTo != "" {
+		lines = append(lines, kv("Pushed", styleOK.Render(res.PushedTo)))
+	}
+	if res.PushError != "" {
+		lines = append(lines, kv("Push error", styleWarn.Render(res.PushError)))
+	}
+	if st != nil {
+		state := "active"
+		switch {
+		case st.Paused:
+			state = "paused"
+		case !st.Exists:
+			state = "no state yet"
+		}
+		lines = append(lines, kv("State", state))
+		if st.LastTickAt != "" {
+			lines = append(lines, kv("Last tick", st.LastTickAt))
+		}
+	}
+	return box(strings.Join(lines, "\n")) + "\n"
+}
+
+// renderAutopilotStatus renders `autopilot status`.
+func renderAutopilotStatus(st *autopilot.Status) string {
+	lines := []string{styleTitle.Render("Autopilot status"), ""}
+	lines = append(lines, kv("Repo", st.RepoPath))
+	state := "○ no cycles yet"
+	switch {
+	case st.Paused:
+		state = "‖ paused"
+	case st.Exists:
+		state = "● watching (state persisted)"
+	}
+	lines = append(lines, kv("State", state))
+	lines = append(lines, kv("Interval", (time.Duration(st.IntervalSeconds)*time.Second).String()+"  "+
+		styleMuted.Render("(quiet "+(time.Duration(st.QuietSeconds)*time.Second).String()+")")))
+	checks := "optional"
+	if st.RequireChecks {
+		checks = "required"
+	}
+	lines = append(lines, kv("Checks", checks))
+	push := "off"
+	if st.Push {
+		push = "on · protected (" + strings.Join(st.ProtectedBranches, ", ") + ") → " + st.AutosavePrefix + "<branch>"
+	}
+	lines = append(lines, kv("Push", push))
+	lines = append(lines, kv("Escalate", fmt.Sprintf("after %d stable cycle(s); min changed lines %d", st.EscalateAfterCycles, st.MinChangedLines)))
+
+	if !st.Exists {
+		lines = append(lines, "", styleMuted.Render("No autopilot state yet for this repo. Run `update-assistant autopilot tick --repo <path>` or `serve --watch-repo <path>`."))
+		return box(strings.Join(lines, "\n")) + "\n"
+	}
+	lines = append(lines, "", styleSection.Render("LAST CYCLE"))
+	lines = append(lines, kv("Tick", st.LastTickAt))
+	v := "—"
+	if st.LastVerdict != "" {
+		v = autopilotVerdictBadge(st.LastVerdict)
+	}
+	lines = append(lines, kv("Verdict", v+"  "+st.LastReason))
+	if st.LastCommitSHA != "" {
+		lines = append(lines, kv("Commit", shortSHA(st.LastCommitSHA)+"  "+styleMuted.Render("at "+st.LastCommitAt)))
+	}
+	if st.LastRunID != "" {
+		lines = append(lines, kv("Run", st.LastRunID))
+	}
+	esc := "no"
+	if st.Escalated {
+		esc = "yes — waiting in the approval queue"
+	}
+	lines = append(lines, kv("Escalated", esc))
+	if st.LastError != "" {
+		lines = append(lines, kv("Last error", styleErr.Render(st.LastError)))
+	}
 	return box(strings.Join(lines, "\n")) + "\n"
 }

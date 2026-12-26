@@ -149,7 +149,7 @@ func promptApproval(run *store.Run, cfg config.Config, opts approveOptions) (edi
 				Validate(schema.ValidateCommitMessage),
 		),
 		huh.NewGroup(
-			huh.NewConfirm().Title("Push branch to " + remote + " after committing?").Value(&push),
+			huh.NewConfirm().Title("Push branch to "+remote+" after committing?").Value(&push),
 			huh.NewConfirm().Title("Open a draft PR on GitHub? (implies push)").Value(&pr),
 		),
 	}

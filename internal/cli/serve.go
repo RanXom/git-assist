@@ -10,32 +10,45 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 
 	"git-assist/internal/api"
+	"git-assist/internal/autopilot"
 	"git-assist/internal/config"
 	"git-assist/internal/store"
 )
 
+type serveOptions struct {
+	host      string
+	port      int
+	watchRepo string
+	interval  time.Duration
+	quiet     time.Duration
+	push      bool
+	check     string
+}
+
 func newServeCmd() *cobra.Command {
-	var (
-		host string
-		port int
-	)
+	var opts serveOptions
 	cmd := &cobra.Command{
 		Use:   "serve",
-		Short: "Start the local approval dashboard + JSON API",
-		Args:  cobra.NoArgs,
+		Short: "Start the local approval dashboard + JSON API (with optional autopilot watching a repo)",
+		Long: "Serves the approval dashboard and JSON API on 127.0.0.1.\n" +
+			"With --watch-repo the same process also runs the autopilot: it watches the repository,\n" +
+			"auto-commits completed changes (and pushes them) and escalates anything unsafe or\n" +
+			"unfinished to the approval queue.",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			cfg, err := config.Load()
 			if err != nil {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			// Dashboard logs are useful; default to info unless LOG_LEVEL overrides.
+			// Dashboard/autopilot logs are useful; default to info unless LOG_LEVEL overrides.
 			logger := loggerFor(cmd.ErrOrStderr(), slog.LevelInfo)
 
 			app, err := openApp(cfg, logger)
@@ -44,12 +57,41 @@ func newServeCmd() *cobra.Command {
 			}
 			defer app.Close()
 
-			srv, err := api.NewServer(app.pipe, logger, nil)
+			// Autopilot settings (flags override env config; used only with --watch-repo).
+			autoCfg := autopilot.ConfigFrom(cfg)
+			if cmd.Flags().Changed("interval") {
+				if opts.interval <= 0 {
+					return fmt.Errorf("--interval must be positive")
+				}
+				autoCfg.Interval = opts.interval
+			}
+			if cmd.Flags().Changed("quiet") {
+				if opts.quiet < 0 {
+					return fmt.Errorf("--quiet must be >= 0")
+				}
+				autoCfg.Quiet = opts.quiet
+			}
+			if cmd.Flags().Changed("push") {
+				autoCfg.Push = opts.push
+			}
+			if cmd.Flags().Changed("check") {
+				autoCfg.CheckCommand = strings.TrimSpace(opts.check)
+			}
+			var auto *autopilot.Controller
+			if strings.TrimSpace(opts.watchRepo) != "" {
+				auto = autopilot.New(cfg, app.store, app.pipe, app.sm, logger, opts.watchRepo, autoCfg)
+			}
+			var autoIface api.AutopilotControl
+			if auto != nil {
+				autoIface = auto
+			}
+
+			srv, err := api.NewServer(app.pipe, logger, autoIface)
 			if err != nil {
 				return err
 			}
 
-			addr := net.JoinHostPort(host, strconv.Itoa(port))
+			addr := net.JoinHostPort(opts.host, strconv.Itoa(opts.port))
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {
 				return fmt.Errorf("listen on %s: %w", addr, err)
@@ -68,13 +110,27 @@ func newServeCmd() *cobra.Command {
 				kv("DB", cfg.DBPath),
 				kv("LLM mode", cfg.LLMMode),
 				kv("Queue", fmt.Sprintf("%d pending run(s)", len(pending))),
-				"",
-				styleMuted.Render("Queue auto-refreshes in the browser · Ctrl+C to stop"),
 			}
-			fmt.Fprint(out, box(joinLines(lines))+"\n")
+			if auto != nil {
+				lines = append(lines,
+					kv("Autopilot", "watching "+opts.watchRepo),
+					kv("  every", fmt.Sprintf("%s · quiet %s · %s", autoCfg.Interval, autoCfg.Quiet, checkRequirement(autoCfg))),
+					kv("  push", pushSummary(autoCfg)),
+				)
+			}
+			lines = append(lines, "", styleMuted.Render("Queue auto-refreshes in the browser · Ctrl+C to stop"))
+			fmt.Fprint(out, box(strings.Join(lines, "\n"))+"\n")
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
+
+			if auto != nil {
+				go func() {
+					_ = auto.Run(ctx, func(res *autopilot.Result) {
+						fmt.Fprintln(out, renderAutopilotLine(res))
+					})
+				}()
+			}
 
 			errCh := make(chan error, 1)
 			go func() {
@@ -97,8 +153,13 @@ func newServeCmd() *cobra.Command {
 			}
 		},
 	}
-	cmd.Flags().StringVar(&host, "host", "127.0.0.1", "bind address (keep 127.0.0.1 for local-only access)")
-	cmd.Flags().IntVar(&port, "port", 8000, "port to listen on")
+	cmd.Flags().StringVar(&opts.host, "host", "127.0.0.1", "bind address (keep 127.0.0.1 for local-only access)")
+	cmd.Flags().IntVar(&opts.port, "port", 8000, "port to listen on")
+	cmd.Flags().StringVar(&opts.watchRepo, "watch-repo", "", "enable autopilot: watch this repository, auto-commit stable changes and push")
+	cmd.Flags().DurationVar(&opts.interval, "interval", 0, "autopilot cycle interval (default AUTOPILOT_INTERVAL_SECONDS, 5m)")
+	cmd.Flags().DurationVar(&opts.quiet, "quiet", 0, "autopilot quiet period before committing (default AUTOPILOT_QUIET_SECONDS, 2m); 0 = commit on first stable detection")
+	cmd.Flags().BoolVar(&opts.push, "push", false, "autopilot pushes after committing (default AUTOPILOT_PUSH; use --push=false to disable)")
+	cmd.Flags().StringVar(&opts.check, "check", "", "check command for autopilot cycles (default DEFAULT_CHECK_COMMAND; --check \"\" skips checks)")
 	return cmd
 }
 
@@ -111,4 +172,23 @@ func joinLines(lines []string) string {
 		out += l
 	}
 	return out
+}
+
+// checkRequirement renders how autopilot treats checks.
+func checkRequirement(c autopilot.Config) string {
+	if !c.RequireChecks {
+		return "checks optional"
+	}
+	if strings.TrimSpace(c.CheckCommand) == "" {
+		return "checks required (none configured → skipped)"
+	}
+	return "checks required: " + c.CheckCommand
+}
+
+// pushSummary renders the autopilot push policy.
+func pushSummary(c autopilot.Config) string {
+	if !c.Push {
+		return "off (commits stay local)"
+	}
+	return "on · protected branches (" + strings.Join(c.ProtectedBranches, ", ") + ") mirror to " + c.AutosavePrefix + "<branch>"
 }

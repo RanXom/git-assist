@@ -160,11 +160,11 @@ const (
 
 // Deterministic risk flags added by the pipeline (not trusted to the model).
 const (
-	FlagFallbackSummary  = "FALLBACK_SUMMARY"
-	FlagSecretsRedacted  = "SECRETS_REDACTED"
-	FlagChecksFailed     = "CHECKS_FAILED"
-	FlagDiffTruncated    = "DIFF_TRUNCATED"
-	FlagProtectedPath    = "PROTECTED_PATH_CHANGED"
+	FlagFallbackSummary   = "FALLBACK_SUMMARY"
+	FlagSecretsRedacted   = "SECRETS_REDACTED"
+	FlagChecksFailed      = "CHECKS_FAILED"
+	FlagDiffTruncated     = "DIFF_TRUNCATED"
+	FlagProtectedPath     = "PROTECTED_PATH_CHANGED"
 	FlagNoCheckConfigured = "NO_CHECK_CONFIGURED"
 )
 

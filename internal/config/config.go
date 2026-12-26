@@ -63,12 +63,12 @@ type Config struct {
 	LLMPromptMaxBytes int
 
 	// GitHub publishing
-	GitHubToken          string
-	GitHubDefaultBase    string
-	GitHubAPIVersion     string
-	GitHubAPIBase        string
-	GitRemote            string
-	GitHubRemote         string // remote whose URL identifies the GitHub repo for PRs (default: GitRemote)
+	GitHubToken       string
+	GitHubDefaultBase string
+	GitHubAPIVersion  string
+	GitHubAPIBase     string
+	GitRemote         string
+	GitHubRemote      string // remote whose URL identifies the GitHub repo for PRs (default: GitRemote)
 
 	// Autopilot (autonomous commit/push mode)
 	AutopilotInterval            time.Duration

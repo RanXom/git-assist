@@ -92,35 +92,35 @@ func (e *InvalidStateError) Error() string {
 
 // Run mirrors one row of update_runs.
 type Run struct {
-	ID                 string `json:"id"`
-	IdempotencyKey     string `json:"idempotency_key"`
-	RepoPath           string `json:"repo_path"`
-	Branch             string `json:"branch"`
-	Status             Status `json:"status"`
-	DiffFingerprint    string `json:"-"`
-	Staged             bool   `json:"staged"`
-	DiffJSON           string `json:"-"`
-	VerificationJSON   string `json:"-"`
-	DraftJSON          string `json:"-"`
+	ID                 string  `json:"id"`
+	IdempotencyKey     string  `json:"idempotency_key"`
+	RepoPath           string  `json:"repo_path"`
+	Branch             string  `json:"branch"`
+	Status             Status  `json:"status"`
+	DiffFingerprint    string  `json:"-"`
+	Staged             bool    `json:"staged"`
+	DiffJSON           string  `json:"-"`
+	VerificationJSON   string  `json:"-"`
+	DraftJSON          string  `json:"-"`
 	FinalCommitMessage *string `json:"final_commit_message"`
 	CommitSHA          *string `json:"commit_sha"`
 	PRURL              *string `json:"pr_url"`
 	ErrorMessage       *string `json:"error_message"`
 	ExecLock           *string `json:"-"`
-	CreatedAt          string `json:"created_at"`
-	UpdatedAt          string `json:"updated_at"`
-	Mode               string `json:"mode"` // manual | auto
-	CommitsJSON        string `json:"-"`
+	CreatedAt          string  `json:"created_at"`
+	UpdatedAt          string  `json:"updated_at"`
+	Mode               string  `json:"mode"` // manual | auto
+	CommitsJSON        string  `json:"-"`
 }
 
 // ApprovalEvent mirrors one row of approval_events.
 type ApprovalEvent struct {
-	ID        int64  `json:"id"`
-	RunID     string `json:"run_id"`
-	Action    string `json:"action"`
-	Actor     string `json:"actor"`
+	ID        int64   `json:"id"`
+	RunID     string  `json:"run_id"`
+	Action    string  `json:"action"`
+	Actor     string  `json:"actor"`
 	Note      *string `json:"note"`
-	CreatedAt string `json:"created_at"`
+	CreatedAt string  `json:"created_at"`
 }
 
 // DiffPayload returns the parsed (already redacted) diff, or nil if absent.

@@ -268,6 +268,127 @@ func TestCLIApproveBlockedAndForceOverride(t *testing.T) {
 	}
 }
 
+func TestCLIAutopilotTickStatusAndEscalation(t *testing.T) {
+	env := newCLIEnv(t, nil)
+	env.modify()
+
+	// Status before any cycle shows configuration and "no cycles yet".
+	out, err := runCLI(t, "autopilot", "status", "--repo", env.repo.Dir)
+	if err != nil {
+		t.Fatalf("autopilot status: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Autopilot status", "no cycles yet", "5m0s", "autosave/", "main, master", "Checks", "required"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status output missing %q:\n%s", want, out)
+		}
+	}
+
+	// One tick with quiet=0, push disabled, checks skipped (heuristic summarizer).
+	out, err = runCLI(t, "autopilot", "tick", "--repo", env.repo.Dir, "--quiet", "0s", "--push=false", "--check", "")
+	if err != nil {
+		t.Fatalf("autopilot tick: %v\n%s", err, out)
+	}
+	for _, want := range []string{"Autopilot cycle", "COMMIT", "committed", "committed 1 commit(s)", "Commits"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("tick output missing %q:\n%s", want, out)
+		}
+	}
+	if got := env.repo.Git("rev-list", "--count", "HEAD"); got != "2" {
+		t.Fatalf("commits = %s, want 2", got)
+	}
+	if got := env.repo.Git("log", "-1", "--format=%s", "HEAD"); got != "chore(repo): update 2 files (+5/-0)" {
+		t.Errorf("commit subject = %q", got)
+	}
+	runs := env.runs()
+	if len(runs) != 1 || runs[0].Mode != store.ModeAuto || runs[0].Status != store.StatusCommitted {
+		t.Fatalf("runs = %+v", runs)
+	}
+	autoRun := runs[0]
+	if autoRun.CommitsJSON == "" || autoRun.CommitSHA == nil {
+		t.Fatalf("auto run missing commits/sha: %+v", autoRun)
+	}
+
+	// Persisted state is visible via status.
+	out, err = runCLI(t, "autopilot", "status", "--repo", env.repo.Dir)
+	if err != nil {
+		t.Fatalf("autopilot status: %v\n%s", err, out)
+	}
+	for _, want := range []string{"LAST CYCLE", "watching (state persisted)", "COMMIT", "committed 1 commit(s)", (*autoRun.CommitSHA)[:7], "Escalated"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("status after commit missing %q:\n%s", want, out)
+		}
+	}
+
+	// A second tick on a clean tree is IDLE and creates no run.
+	out, err = runCLI(t, "autopilot", "tick", "--repo", env.repo.Dir, "--quiet", "0s", "--push=false")
+	if err != nil {
+		t.Fatalf("idle tick: %v\n%s", err, out)
+	}
+	for _, want := range []string{"IDLE", "no uncommitted changes"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("idle tick output missing %q:\n%s", want, out)
+		}
+	}
+	if got := env.runs(); len(got) != 1 {
+		t.Errorf("idle tick created a run: %d runs", len(got))
+	}
+
+	// `status --run-id` renders the auto run with its commits.
+	out, err = runCLI(t, "status", "--run-id", autoRun.ID[:8])
+	if err != nil {
+		t.Fatalf("status detail: %v\n%s", err, out)
+	}
+	for _, want := range []string{"AUTOPILOT", "AUTO COMMITS", (*autoRun.CommitSHA)[:7], "COMMITTED"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("auto run detail missing %q:\n%s", want, out)
+		}
+	}
+
+	// A change containing a secret is escalated to the approval queue, never committed.
+	secret := "ghp_" + strings.Repeat("Ab3dE5", 6) + "Xy"
+	env.repo.Write("src/app.py", "def a():\n    return 1\n\nTOKEN = \""+secret+"\"\n")
+	out, err = runCLI(t, "autopilot", "tick", "--repo", env.repo.Dir, "--quiet", "0s", "--push=false", "--check", "true")
+	if err != nil {
+		t.Fatalf("secret tick: %v\n%s", err, out)
+	}
+	for _, want := range []string{"ESCALATE", "secrets detected", "Run"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("escalation output missing %q:\n%s", want, out)
+		}
+	}
+	if got := env.repo.Git("rev-list", "--count", "HEAD"); got != "2" {
+		t.Fatalf("secret change was committed: %s commits", got)
+	}
+	runs = env.runs()
+	if len(runs) != 2 {
+		t.Fatalf("runs = %d, want 2 (auto commit + escalation)", len(runs))
+	}
+	var pending *store.Run
+	for i := range runs {
+		if runs[i].Status == store.StatusPendingApproval {
+			pending = &runs[i]
+		}
+	}
+	if pending == nil || pending.Mode != store.ModeAuto {
+		t.Fatalf("escalated run = %+v", pending)
+	}
+
+	// The escalation goes through the normal gate: blocked without override.
+	_, err = runCLI(t, "approve", "--run-id", pending.ID[:8], "--yes")
+	if err == nil || !strings.Contains(err.Error(), "blocked") || !strings.Contains(err.Error(), "--force-override") {
+		t.Errorf("approve escalated run err = %v", err)
+	}
+	out, err = runCLI(t, "status", "--run-id", pending.ID[:8])
+	if err != nil {
+		t.Fatalf("status of escalated run: %v\n%s", err, out)
+	}
+	for _, want := range []string{"AUTOPILOT", "PENDING_APPROVAL", "SECRETS_REDACTED"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("escalated run detail missing %q:\n%s", want, out)
+		}
+	}
+}
+
 func TestCLIEmptyStateAndErrors(t *testing.T) {
 	env := newCLIEnv(t, nil)
 	out, err := runCLI(t, "status")

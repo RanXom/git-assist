@@ -346,7 +346,7 @@ func TestSavePrepareState(t *testing.T) {
 	r2, _ := st.GetRun(ctx, "r2")
 	r2.Status = StatusScanned
 	r2.ErrorMessage = nil
-	r2.UpdatedAt = FormatTime(t0.Add(3*time.Second))
+	r2.UpdatedAt = FormatTime(t0.Add(3 * time.Second))
 	if err := st.SavePrepareState(ctx, r2); err != nil {
 		t.Fatalf("SavePrepareState on FAILED: %v", err)
 	}

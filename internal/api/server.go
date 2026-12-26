@@ -211,11 +211,11 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 }
 
 type prepareBody struct {
-	RepoPath     string `json:"repo_path"`
-	Repo         string `json:"repo"` // alias for repo_path
-	Staged       bool   `json:"staged"`
+	RepoPath     string  `json:"repo_path"`
+	Repo         string  `json:"repo"` // alias for repo_path
+	Staged       bool    `json:"staged"`
 	CheckCommand *string `json:"check_command"`
-	Actor        string `json:"actor"`
+	Actor        string  `json:"actor"`
 }
 
 func (s *Server) handlePrepare(w http.ResponseWriter, r *http.Request) {

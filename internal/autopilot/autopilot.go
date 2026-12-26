@@ -39,15 +39,15 @@ type Decider interface {
 // Config is the resolved autopilot configuration. ConfigFrom derives it from
 // the application config; CLI flags may override individual fields.
 type Config struct {
-	Interval             time.Duration
-	Quiet                time.Duration
-	Push                 bool
-	RequireChecks        bool
-	CheckCommand         string
-	EscalateAfterCycles  int
-	MinChangedLines      int
-	ProtectedBranches    []string
-	AutosavePrefix       string
+	Interval            time.Duration
+	Quiet               time.Duration
+	Push                bool
+	RequireChecks       bool
+	CheckCommand        string
+	EscalateAfterCycles int
+	MinChangedLines     int
+	ProtectedBranches   []string
+	AutosavePrefix      string
 }
 
 // ConfigFrom resolves autopilot settings from the application configuration.
