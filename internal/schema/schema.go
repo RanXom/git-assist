@@ -202,7 +202,7 @@ var (
 // Normalize trims whitespace, drops empty bullets/flags and de-duplicates
 // flags while preserving order.
 func (d *UpdateDraft) Normalize() {
-	d.CommitMessage = strings.TrimSpace(strings.ReplaceAll(d.CommitMessage, "\r\n", "\n"))
+	d.CommitMessage = trimMessageLines(strings.ReplaceAll(d.CommitMessage, "\r\n", "\n"))
 	d.PRTitle = strings.TrimSpace(strings.ReplaceAll(d.PRTitle, "\r\n", "\n"))
 	d.RecommendedAction = RecommendedAction(strings.ToUpper(strings.TrimSpace(string(d.RecommendedAction))))
 
@@ -228,6 +228,16 @@ func (d *UpdateDraft) Normalize() {
 		flags = append(flags, f)
 	}
 	d.RiskFlags = flags
+}
+
+// trimMessageLines trims trailing spaces/tabs on every line (like git's
+// default commit-message cleanup) and outer whitespace.
+func trimMessageLines(s string) string {
+	lines := strings.Split(s, "\n")
+	for i := range lines {
+		lines[i] = strings.TrimRight(lines[i], " \t")
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // AddRiskFlag appends flag unless already present.

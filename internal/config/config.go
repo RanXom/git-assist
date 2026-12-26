@@ -68,6 +68,7 @@ type Config struct {
 	GitHubAPIVersion     string
 	GitHubAPIBase        string
 	GitRemote            string
+	GitHubRemote         string // remote whose URL identifies the GitHub repo for PRs (default: GitRemote)
 }
 
 // Default returns built-in defaults with no environment applied.
@@ -98,6 +99,7 @@ func Default() Config {
 		GitHubAPIVersion:    "2026-03-10",
 		GitHubAPIBase:       "https://api.github.com",
 		GitRemote:           "origin",
+		GitHubRemote:        "",
 	}
 }
 
@@ -120,6 +122,7 @@ func Load() (Config, error) {
 	c.GitHubAPIVersion = envString("GITHUB_API_VERSION", c.GitHubAPIVersion)
 	c.GitHubAPIBase = strings.TrimRight(envString("GITHUB_API_BASE", c.GitHubAPIBase), "/")
 	c.GitRemote = envString("GIT_REMOTE", c.GitRemote)
+	c.GitHubRemote = envString("GITHUB_REMOTE", c.GitHubRemote)
 
 	var err error
 	if c.AllowForceOverride, err = envBool("ALLOW_FORCE_OVERRIDE", c.AllowForceOverride); err != nil {
@@ -182,9 +185,12 @@ func defaultDataDir() string {
 	return filepath.Join(home, ".local", "share", "git-assist")
 }
 
+// envString treats an empty environment value as unset (falls back to def).
 func envString(key, def string) string {
 	if v, ok := os.LookupEnv(key); ok {
-		return strings.TrimSpace(v)
+		if trimmed := strings.TrimSpace(v); trimmed != "" {
+			return trimmed
+		}
 	}
 	return def
 }

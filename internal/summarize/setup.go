@@ -67,6 +67,11 @@ type SetupOptions struct {
 	Force       bool
 	HTTP        *http.Client
 	Progress    ProgressFunc
+
+	// Test seams: override the pinned llama.cpp archive URL/checksum/name.
+	LlamaAssetURL  string
+	LlamaAssetSHA  string
+	LlamaAssetName string
 }
 
 // SetupResult describes what SetupLLM installed or found already present.
@@ -101,6 +106,9 @@ func SetupLLM(ctx context.Context, opts SetupOptions) (*SetupResult, error) {
 	}
 
 	assetURL, assetSHA, assetName, ok := LlamaAssetURL(opts.GOOS, opts.GOARCH)
+	if opts.LlamaAssetURL != "" {
+		assetURL, assetSHA, assetName, ok = opts.LlamaAssetURL, opts.LlamaAssetSHA, opts.LlamaAssetName, true
+	}
 	if !ok {
 		return nil, fmt.Errorf("no pinned llama-server build for %s/%s; install llama.cpp manually and set LLAMA_SERVER_BIN (or LLM_BASE_URL)", opts.GOOS, opts.GOARCH)
 	}

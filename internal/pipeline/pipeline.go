@@ -574,6 +574,15 @@ func (p *Pipeline) remoteName() string {
 	return p.cfg.GitRemote
 }
 
+// GitHubRemote returns the remote used to identify the GitHub repository for
+// draft PRs (defaults to the push remote).
+func (p *Pipeline) GitHubRemote() string {
+	if p.cfg.GitHubRemote != "" {
+		return p.cfg.GitHubRemote
+	}
+	return p.remoteName()
+}
+
 func (p *Pipeline) openDraftPR(ctx context.Context, run *store.Run, payload *schema.DiffPayload, report *schema.VerificationReport, branch string) (string, error) {
 	token := p.cfg.GitHubToken
 	if token == "" {
@@ -582,13 +591,14 @@ func (p *Pipeline) openDraftPR(ctx context.Context, run *store.Run, payload *sch
 	if token == "" {
 		return "", fmt.Errorf("GITHUB_TOKEN is not set")
 	}
-	remoteURL, err := (&publish.Git{Dir: run.RepoPath, Remote: p.remoteName()}).RemoteURL(ctx, p.remoteName())
+	remoteName := p.GitHubRemote()
+	remoteURL, err := (&publish.Git{Dir: run.RepoPath, Remote: remoteName}).RemoteURL(ctx, remoteName)
 	if err != nil {
 		return "", err
 	}
 	owner, repo, ok := publish.ParseGitHubRemote(remoteURL)
 	if !ok {
-		return "", fmt.Errorf("remote %q is not a github.com repository (%s)", p.remoteName(), publish.RedactRemote(remoteURL))
+		return "", fmt.Errorf("remote %q is not a github.com repository (%s)", remoteName, publish.RedactRemote(remoteURL))
 	}
 	draft, err := run.Draft()
 	if err != nil {
