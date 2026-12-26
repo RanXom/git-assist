@@ -173,6 +173,10 @@ func SetupLLM(ctx context.Context, opts SetupOptions) (*SetupResult, error) {
 		if err := downloadVerified(ctx, opts.HTTP, opts.ModelURL, part, opts.ModelSHA256, config.DefaultModelFile, opts.Progress); err != nil {
 			return nil, err
 		}
+		// On Windows os.Rename fails when the destination exists, so drop any
+		// outdated/corrupt model first (it is about to be replaced by a
+		// checksum-verified download).
+		_ = os.Remove(modelPath)
 		if err := os.Rename(part, modelPath); err != nil {
 			return nil, fmt.Errorf("move model into place: %w", err)
 		}

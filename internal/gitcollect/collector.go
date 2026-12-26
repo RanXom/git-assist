@@ -354,7 +354,10 @@ func buildUntracked(ctx context.Context, root string, ch change, opts Options) (
 		return df, true, false, nil // binary
 	}
 
-	args := []string{"diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3", "--", os.DevNull, ch.path}
+	// "/dev/null" rather than os.DevNull ("NUL" on Windows): Git for Windows is
+	// an MSYS2 binary that resolves the POSIX null device on every platform,
+	// while "NUL" is not reliably accepted by `git diff --no-index`.
+	args := []string{"diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3", "--", "/dev/null", ch.path}
 	res, err := runGit(ctx, root, args...)
 	if err != nil {
 		return df, false, false, err

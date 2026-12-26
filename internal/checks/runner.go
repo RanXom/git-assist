@@ -114,7 +114,7 @@ func Run(ctx context.Context, dir, command string, timeout time.Duration, tailBy
 
 func shellCommand(ctx context.Context, command string) *exec.Cmd {
 	if isWindows() {
-		return exec.CommandContext(ctx, "cmd", "/C", command)
+		return exec.CommandContext(ctx, "cmd.exe", "/C", command)
 	}
 	return exec.CommandContext(ctx, "/bin/sh", "-c", command)
 }

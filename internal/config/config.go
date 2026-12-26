@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -252,6 +253,12 @@ func (c Config) Validate() error {
 func defaultDataDir() string {
 	if xdg := os.Getenv("XDG_DATA_HOME"); xdg != "" {
 		return filepath.Join(xdg, "git-assist")
+	}
+	if runtime.GOOS == "windows" {
+		// Windows convention: %LOCALAPPDATA%\git-assist (matches scripts/install.ps1).
+		if cache, err := os.UserCacheDir(); err == nil && cache != "" {
+			return filepath.Join(cache, "git-assist")
+		}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || home == "" {
