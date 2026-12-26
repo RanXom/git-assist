@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"git-assist/internal/config"
-	"git-assist/internal/pipeline"
 )
 
 func newRejectCmd() *cobra.Command {
@@ -46,6 +45,5 @@ func newRejectCmd() *cobra.Command {
 	cmd.Flags().StringVar(&reason, "reason", "", "optional rejection reason stored in the audit trail")
 	cmd.Flags().StringVar(&actor, "actor", "", "who is rejecting (default: $USER)")
 	_ = cmd.MarkFlagRequired("run-id")
-	_ = pipeline.ErrBlocked // keep import stable for explain helpers
 	return cmd
 }

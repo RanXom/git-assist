@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -72,7 +73,7 @@ func newServeCmd() *cobra.Command {
 			}
 			fmt.Fprint(out, box(joinLines(lines))+"\n")
 
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
 			errCh := make(chan error, 1)

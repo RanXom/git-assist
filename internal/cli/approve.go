@@ -191,9 +191,6 @@ func explainApproveError(run *store.Run, err error) error {
 	switch {
 	case errors.As(err, &blocked):
 		reasons := strings.Join(blocked.Reasons, "; ")
-		if run != nil {
-			// Re-read config-independent hint: override requires the env flag.
-		}
 		return fmt.Errorf("run is blocked: %s\n  → approve with --force-override (requires ALLOW_FORCE_OVERRIDE=true) or reject it: update-assistant reject --run-id %s", reasons, runID(run))
 	case errors.Is(err, pipeline.ErrForceOverrideDisabled):
 		return fmt.Errorf("%w\n  → add ALLOW_FORCE_OVERRIDE=true to your environment or .env, then retry", err)
