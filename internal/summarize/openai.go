@@ -70,9 +70,15 @@ type chatResponse struct {
 	} `json:"error"`
 }
 
-// ChatDraft performs one chat completion request and returns the assistant
-// message content (expected to be JSON matching schema.DraftJSONSchema).
+// ChatDraft performs one chat completion request constrained to the
+// UpdateDraft schema.
 func (c *ChatClient) ChatDraft(ctx context.Context, baseURL, model string, messages []ChatMessage) (string, error) {
+	return c.ChatJSON(ctx, baseURL, model, messages, "update_draft", schema.DraftJSONSchema)
+}
+
+// ChatJSON performs one chat completion request with a JSON-schema
+// response_format and returns the assistant message content.
+func (c *ChatClient) ChatJSON(ctx context.Context, baseURL, model string, messages []ChatMessage, schemaName, schemaJSON string) (string, error) {
 	url := strings.TrimRight(baseURL, "/") + "/chat/completions"
 	body := chatRequest{
 		Model:       model,
@@ -83,8 +89,8 @@ func (c *ChatClient) ChatDraft(ctx context.Context, baseURL, model string, messa
 		ResponseFormat: &responseFormat{
 			Type: "json_schema",
 			JSONSchema: &jsonSchemaSpec{
-				Name:   "update_draft",
-				Schema: json.RawMessage(schema.DraftJSONSchema),
+				Name:   schemaName,
+				Schema: json.RawMessage(schemaJSON),
 			},
 		},
 	}
