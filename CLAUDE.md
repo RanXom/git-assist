@@ -1,10 +1,12 @@
 # CLAUDE.md — 02 GitHub Daily Update Assistant
 
-Build a clean, demo-ready mini-hackathon project with a **human-in-the-loop approval gate**, implemented in **Go** with a **local llama.cpp** summarizer (no cloud API keys).
+Build a clean, demo-ready mini-hackathon project with a **human-in-the-loop approval gate** and an opt-in **autopilot mode**, implemented in **Go** with a **local llama.cpp** summarizer (no cloud API keys).
 
-Pipeline:
+Pipeline (manual mode):
 
 `Auth/Session -> Diff Collector (JSON) -> Checks & Secret Scan -> Local Structured Summary (llama.cpp JSON schema) -> SQLite Approval Gate -> Commit / Push / PR`
+
+Autopilot mode wraps the same pipeline in a watch loop: poll every 5 minutes -> quiet-period gate -> same secret/check gates -> AI verdict `COMMIT | SPLIT | WAIT` -> exact-path commits (possibly a stack) -> push (protected branches mirrored to `autosave/<branch>`) -> **escalate to the human approval queue whenever it is unsure or unsafe**.
 
 ---
 
@@ -12,13 +14,14 @@ Pipeline:
 
 - **No over-engineering:** one Go codebase (Cobra CLI + Charm terminal UI + embedded `net/http` approval dashboard + SQLite). No Kafka, Temporal, Kubernetes, Docker, daemons, or background services.
 - **No API keys, no cloud LLM:** summarization runs on a small local model via `llama-server` (llama.cpp), spawned as a short-lived child process on an ephemeral localhost port. Deterministic heuristic fallback when no engine/model is available (`LLM_MODE=heuristic` works fully offline).
-- **Structured output only:** `response_format: json_schema` constrains generation to `UpdateDraft`; output is still validated and repaired once before falling back. `recommended_action` / `risk_flags` are advisory; gate-relevant risk is derived deterministically from `VerificationReport`.
+- **Structured output only:** `response_format: json_schema` constrains generation to `UpdateDraft` (manual draft) or `AutoDecision` (autopilot verdict: `COMMIT | SPLIT | WAIT` + planned commits); output is still validated and repaired once before falling back. `recommended_action` / `risk_flags` are advisory; gate-relevant risk is derived deterministically from `VerificationReport`.
 - **Fail-safe security:**
   - Never expose GitHub tokens or session secrets in browser prompts, logs, errors, DB rows or LLM payloads.
   - Redact/quarantine secrets (API keys, tokens, private keys, `.env` values, high-entropy strings) **before** anything is persisted or sent to the model; strip lockfiles, binaries, build artifacts and media from the diff.
   - Commit only to a new branch `chore/daily-update-<YYYYMMDD>-<shortsha>`; never push to `main`/`master`; stage exactly the approved paths; open draft PRs only after explicit approval.
   - Enforce `PENDING_APPROVAL -> APPROVED | EDITED | REJECTED` in SQLite; `REJECTED` and `COMMITTED` are terminal.
   - Committing requires `check_passed == true` and no `blocked_reason` (secrets/protected paths), unless `force_override=true` was explicitly passed while `ALLOW_FORCE_OVERRIDE=true` and is recorded in `approval_events`.
+- **Autopilot (opt-in, with escalation):** `serve --watch-repo`, `autopilot run` and `autopilot tick` replace manual `git add/commit/push` for a watched repository. Deterministic gates run before the model: secrets/protected paths escalate to the human queue (never auto-commit), failing checks hold, commit failures mark the run `FAILED` and escalate. Auto runs (`mode=auto`) skip `PENDING_APPROVAL` and record an `AUTO_COMMIT` event (actor `autopilot`). Pushes are never forced: protected branches (`AUTOPILOT_PROTECTED_BRANCHES`) are mirrored to `<AUTOPILOT_AUTOSAVE_PREFIX><branch>` on the remote (e.g. `origin/autosave/main`), other branches are fast-forward pushed to their upstream. Push/PR failures after commit leave the run `COMMITTED` with `error_message`.
 - **Idempotency:** runs are keyed by `(repo_path, base_ref, head_sha, diff_fingerprint, policy_version)`; retries never create duplicate runs, commits or PRs. Re-approving a `COMMITTED` run is a no-op.
 
 ---
@@ -47,9 +50,10 @@ git-assist/
 ├── go.mod / go.sum
 ├── cmd/update-assistant/main.go
 ├── internal/
-│   ├── config/config.go          # env settings, defaults, policy version
+│   ├── config/config.go          # env settings, defaults, policy version, autopilot settings
 │   ├── schema/schema.go          # DiffPayload, VerificationReport, UpdateDraft, validation, fingerprint, JSON schema
-│   ├── store/store.go            # SQLite init/migrations, run CRUD, state machine, exec claim, audit log
+│   ├── schema/auto.go            # AutoDecision (COMMIT|SPLIT|WAIT), partition validation, JSON schema
+│   ├── store/store.go            # SQLite v2: runs (mode, commits_json), state machine, exec claim, autopilot_state, audit log
 │   ├── auth/auth.go              # GitHub token resolution (env / token file), signed UI session cookie
 │   ├── gitutil/gitutil.go        # git subprocess runner (no prompts, exit codes, stderr capture)
 │   ├── gitcollect/collector.go   # working-tree / staged diff collection, noise filter, caps/truncation
@@ -57,16 +61,19 @@ git-assist/
 │   ├── checks/runner.go          # /bin/sh check runner with timeout, process-group kill, bounded log tail
 │   ├── summarize/
 │   │   ├── summarize.go          # Service: external server | managed llama-server | heuristic fallback, policy
+│   │   ├── autopilot.go          # DecideAuto: auto_decision prompt, repair retry, heuristic commit fallback
 │   │   ├── prompt.go             # bounded prompt builder (diff treated as untrusted data)
 │   │   ├── openai.go             # OpenAI-compatible /chat/completions client with json_schema response_format
 │   │   ├── heuristic.go          # deterministic offline draft generator
 │   │   ├── managed.go            # llama-server child process lifecycle + binary/model discovery
-│   │   └── setup.go              # pinned llama.cpp release + GGUF downloader, SHA-256 verify, extraction
-│   ├── publish/git.go            # branch, exact-path staging, commit, push, remote URL
+│   │   ├── setup.go              # pinned llama.cpp release + GGUF downloader, SHA-256 verify, extraction
+│   │   └── testdata/fakeserver/  # fake llama-server used by tests
+│   ├── publish/git.go            # branch, exact-path staging, commit, push, autosave refspec push, remote URL
 │   ├── publish/github.go         # GitHub REST draft PR client, remote URL parsing, redaction
 │   ├── pipeline/pipeline.go      # prepare -> approve -> execute, drift check, gate, idempotent replay
-│   ├── api/                      # JSON endpoints + embedded dashboard (server.go, views.go, templates/, static/)
-│   └── cli/                      # cobra commands, Charm styling, Huh approval form, Bubble Tea spinner
+│   ├── autopilot/                # watch-loop controller: quiescence, deterministic gates, escalation, SPLIT commits, push policy
+│   ├── api/                      # JSON endpoints (+ /autopilot) + embedded dashboard (server.go, views.go, templates/, static/)
+│   └── cli/                      # cobra commands (incl. autopilot run/tick/status), Charm styling, Huh form, spinner
 ├── fixtures/sample_diff.json     # offline demo fixture (validated by tests)
 └── internal/testutil/            # temp git repo helpers (tests only)
 ```
@@ -118,17 +125,33 @@ Renames are normalized to `D` (old) + `A` (new). `truncated=true` when file/patc
 ```
 `recommended_action` ∈ `READY_FOR_APPROVAL | NEEDS_REVIEW | BLOCK`. Pipeline-added deterministic flags: `FALLBACK_SUMMARY`, `SECRETS_REDACTED`, `CHECKS_FAILED`, `PROTECTED_PATH_CHANGED`, `DIFF_TRUNCATED`, `NO_CHECK_CONFIGURED`.
 
+### 4.4 AutoDecision (autopilot planner, llama.cpp `auto_decision` JSON schema)
+```json
+{
+  "verdict": "SPLIT",
+  "reason": "an auth feature and its documentation",
+  "commits": [
+    {"message": "feat(auth): activate session guard", "files": ["src/auth.go", "tests/auth_test.go"]},
+    {"message": "docs: document the session guard", "files": ["README.md"]}
+  ]
+}
+```
+`verdict` ∈ `COMMIT | SPLIT | WAIT`. `WAIT` must have empty `commits`. `COMMIT` is exactly one commit covering every changed file. `SPLIT` is a partition of every changed file into 2–8 commits (no duplicates, no unknown files). Auto runs store the executed commits as `commits_json`: `[{message, sha, files[]}]` oldest→newest (tip in `commit_sha`).
+
 ---
 
 ## 5. SQLite State Machine & Persistence
 
+Schema version 2 (`PRAGMA user_version`, migrations v1→v2 applied idempotently; existing v1 databases are upgraded in place).
+
 Table `update_runs`:
-`id` (UUID PK), `idempotency_key` (UNIQUE), `repo_path`, `branch` (source branch while preparing; updated to the commit branch on success), `status`, `diff_fingerprint`, `staged` (0/1), `diff_json`, `verification_json`, `draft_json`, `final_commit_message`, `commit_sha`, `pr_url`, `error_message`, `exec_lock` (execution claim timestamp), `created_at`, `updated_at` (ISO-8601 UTC ms).
+`id` (UUID PK), `idempotency_key` (UNIQUE), `repo_path`, `branch` (source branch while preparing; commit branch after success), `status`, `mode` (`manual` \| `auto`, default `manual`), `diff_fingerprint`, `staged` (0/1), `diff_json`, `verification_json`, `draft_json`, `commits_json` (auto runs: executed commits), `final_commit_message`, `commit_sha`, `pr_url`, `error_message`, `exec_lock` (execution claim timestamp), `created_at`, `updated_at` (ISO-8601 UTC ms).
 
 Table `approval_events`:
-`id` (INTEGER PK AUTOINCREMENT), `run_id` (FK), `action` (`APPROVE | EDIT_AND_APPROVE | REJECT`), `actor`, `note` (nullable), `created_at`.
+`id` (INTEGER PK AUTOINCREMENT), `run_id` (FK), `action` (`APPROVE | EDIT_AND_APPROVE | REJECT | AUTO_COMMIT`), `actor` (`autopilot` for auto commits), `note` (nullable; auto notes carry `verdict=…`, reason, commit count, push target), `created_at`.
 
-Statuses: `COLLECTED`, `SCANNED`, `SUMMARIZED`, `PENDING_APPROVAL`, `APPROVED`, `EDITED`, `REJECTED`, `COMMITTED`, `FAILED`.
+Table `autopilot_state` (per repository, PK `repo_path`):
+`paused`, `last_tick_at`, `last_fingerprint`, `stable_since`, `cycles_seen`, `wait_streak`, `last_verdict`, `last_reason`, `last_error`, `last_run_id`, `last_commit_sha`, `last_commit_at`, `escalated_fingerprint`, `updated_at`.
 
 Rules:
 - `prepare` walks `COLLECTED -> SCANNED -> SUMMARIZED -> PENDING_APPROVAL`; the raw (unredacted) diff is never written to the DB.
@@ -138,6 +161,8 @@ Rules:
 - Before commit: drift check (re-collect + fingerprint compare), HEAD check, target-branch existence check, exact-path staging (+ staged-set equality check), commit. Failures before commit → `FAILED` (retryable by re-running `prepare` on the identical diff).
 - Failures after commit (push/PR) → `COMMITTED` with an explanatory `error_message`.
 - Blocking reports require a recorded `force_override=true` event and `ALLOW_FORCE_OVERRIDE=true`.
+- Auto path: auto runs (`mode=auto`, idempotency key includes `"auto"`) walk `COLLECTED -> SCANNED -> SUMMARIZED -> COMMITTED` via `CompleteAutoRun` (single transaction: status, branch, tip `commit_sha`, `commits_json`, final message, optional push-failure note + `AUTO_COMMIT` event). `FailAutoRun` marks pre-commit failures `FAILED`; the next eligible cycle reuses the same FAILED row. Escalation and commit failures create/route to a normal `PENDING_APPROVAL` run with `mode=auto` (idempotency key = the manual key), which then goes through the standard gate.
+- Autopilot state: a snapshot becomes eligible only when its fingerprint is unchanged for `quiet_seconds` (`stable_since`, `cycles_seen`). `escalated_fingerprint` prevents re-escalating the same snapshot until the human decides or the code changes. `paused` is persisted and survives restarts.
 
 ---
 
@@ -148,17 +173,23 @@ Rules:
 - `status [--run-id <id-or-unique-prefix>] [--limit N]` — run detail (verification, diff table, draft, outcome, audit trail) or the recent queue.
 - `approve --run-id <id> [--message "..."] [--push] [--pr] [--force-override] [--note "..."] [--yes]` — interactive Huh review form on a TTY; non-interactive with `--yes` / `--message` / piped stdio. `--pr` implies `--push`.
 - `reject --run-id <id> [--reason "..."] [--actor ...]`
-- `serve [--host 127.0.0.1] [--port 8000]` — JSON API + approval dashboard.
+- `serve [--host 127.0.0.1] [--port 8000] [--watch-repo <path> --interval <dur> --quiet <dur> --push|--push=false --check "cmd"]` — JSON API + approval dashboard; with `--watch-repo` the same process runs the autopilot watcher.
+- `autopilot run --repo <path> [--interval <dur>] [--quiet <dur>] [--push|--push=false] [--check "cmd"]` — headless watch loop (foreground, one styled line per cycle).
+- `autopilot tick --repo <path> [same flags]` — run exactly one cycle (cron/systemd friendly; quiet timing is persisted across invocations).
+- `autopilot status --repo <path>` — configuration + persisted state panel.
 - `llm setup [--force]` — download pinned `llama-server` + GGUF (SHA-256 verified) into `$APP_DATA_DIR/{bin,models}`.
 
-### FastAPI-style HTTP endpoints
+### HTTP endpoints
 - `GET /health`
 - `POST /runs/prepare` — `{"repo_path": "...", "staged": false}` (rejects `check_command`; uses `DEFAULT_CHECK_COMMAND`)
-- `GET /runs[?status=...&limit=N]` — slim list DTOs
-- `GET /runs/{run_id}` — full run DTO + events (accepts unique id prefixes)
+- `GET /runs[?status=...&limit=N]` — slim list DTOs (`mode` included)
+- `GET /runs/{run_id}` — full run DTO + events (+ `commits` for auto runs; accepts unique id prefixes)
 - `POST /runs/{run_id}/approve` — `{"edited_commit_message"?, "push"?, "open_draft_pr"?, "force_override"?, "note"?, "actor"?}`
 - `POST /runs/{run_id}/reject` — `{"reason"?, "actor"?}`
-- `GET /` — HTML approval queue (pending cards with diff stats/patches, verification, editable commit message, push/PR/override toggles, approve/reject; auto-refresh poll; history table)
+- `GET /autopilot` — `{"autopilot": {…status…}, "recent_runs": [slim auto run DTOs]}` (`404 autopilot_not_enabled` without `--watch-repo`)
+- `POST /autopilot/tick` — `{}` → run one cycle now; returns `{"autopilot": …, "result": {action, verdict, reason, run_id, commits, commit_shas, pushed_to, push_error}}`
+- `POST /autopilot/pause` / `POST /autopilot/resume` — persist the pause flag; return `{"autopilot": …}`
+- `GET /` — HTML approval queue (autopilot strip when watching; pending cards with diff stats/patches, verification, editable commit message, push/PR/override toggles, approve/reject; history table with `AUTO` badges and per-commit lines; auto-refresh poll)
 - `GET /static/*` — embedded CSS/JS
 - POST endpoints require `Content-Type: application/json`; errors are `{"error": code, "message": "..."}` with 400/404/409/415 mapping.
 
@@ -188,7 +219,17 @@ GITHUB_API_VERSION=2026-03-10
 #GIT_REMOTE=origin                    # push target
 #GITHUB_REMOTE=                       # remote whose URL identifies the GitHub repo (default: GIT_REMOTE)
 ALLOW_FORCE_OVERRIDE=false
+AUTOPILOT_INTERVAL_SECONDS=300
+AUTOPILOT_QUIET_SECONDS=120
+AUTOPILOT_PUSH=true
+AUTOPILOT_REQUIRE_CHECKS=true
+AUTOPILOT_AUTOSAVE_PREFIX=autosave/
+AUTOPILOT_PROTECTED_BRANCHES=main,master
+AUTOPILOT_ESCALATE_AFTER_CYCLES=3
+AUTOPILOT_MIN_CHANGED_LINES=0
 ```
+
+Autopilot semantics: cycle = collect → quiet-period gate (fingerprint unchanged for `AUTOPILOT_QUIET_SECONDS`) → secrets/protected paths escalate → min-changed-lines hold → checks hold (escalate after `AUTOPILOT_ESCALATE_AFTER_CYCLES` stable cycles) → AI `COMMIT|SPLIT|WAIT` decision (repair once, heuristic fallback) → exact-path commits per cluster → push (protected branches mirrored to `<AUTOPILOT_AUTOSAVE_PREFIX><branch>`; other branches fast-forward to upstream; never forced) → `COMMITTED` + `AUTO_COMMIT` event + state reset. WAIT verdicts/model errors escalate after N consecutive waits; auto commit failures mark the run `FAILED` and escalate the snapshot to `PENDING_APPROVAL`.
 
 ---
 
@@ -199,6 +240,7 @@ ALLOW_FORCE_OVERRIDE=false
 3. **Local summarizer:** OpenAI-compatible client, managed llama-server, heuristic fallback, pinned setup + tests.
 4. **Gate & publisher:** git publisher, GitHub PR client, pipeline, API + dashboard, CLI (Cobra/Charm/Huh/Bubble Tea).
 5. **Verification & docs:** unit + integration tests, real-model smoke test, README, this spec.
+6. **Autopilot (characteristic mode):** schema v2 (`mode`, `commits_json`, `autopilot_state`), `AutoDecision` planner (`DecideAuto`), watch-loop controller (`internal/autopilot`: quiet period, deterministic gates, `COMMIT`/`SPLIT` stacks, escalation, autosave mirror push, pause/resume, commit-failure recovery), `/autopilot*` endpoints, dashboard strip + AUTO/escalation badges, `autopilot run|tick|status` CLI, `serve --watch-repo`, tests (including a live real-model run: auto commit + push to `autosave/main`, SPLIT of two features into two commits, secret escalation).
 
 ## 9. Definition of Done
 
@@ -206,3 +248,4 @@ ALLOW_FORCE_OVERRIDE=false
 - `prepare` on a repo containing a fake secret redacts it before the summarizer is invoked and before it reaches SQLite; approval is blocked unless explicitly overridden.
 - `approve` commits on `chore/daily-update-*` (never on `main`), stages only approved paths, and records failures (`checks failed`, drift, etc.) without committing.
 - The dashboard at `/` lists pending runs, lets a human edit the commit message, approve/commit or reject, and reflects SQLite state (`PENDING_APPROVAL → COMMITTED | EDITED | REJECTED`) with an audit trail.
+- Autopilot (`serve --watch-repo` / `autopilot run|tick`): stable changes are auto-committed (single `COMMIT` or stacked `SPLIT` commits) and pushed — protected branches mirrored to `autosave/<branch>`, never to the protected ref itself; secrets, failing checks (after N cycles), WAIT verdicts and commit failures escalate to the `PENDING_APPROVAL` queue instead of committing; state/pause persist in SQLite; the dashboard strip and `/autopilot*` endpoints expose and control the loop; every auto commit is an audited `mode=auto` run with an `AUTO_COMMIT` event and `commits_json`.
