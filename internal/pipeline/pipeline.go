@@ -201,10 +201,16 @@ func (p *Pipeline) runPrepareStages(ctx context.Context, run *store.Run, raw *sc
 		return nil, err
 	}
 
-	// 1. Scan + redact. Raw payload never touches the database.
+	// 1. Scan + redact. Raw payload never touches the database. Re-preparing a
+	// FAILED run resets all outcome fields (mirrors SavePrepareState SQL).
 	progress("Scanning for secrets")
 	scanRes := scan.Scan(raw)
 	redacted := scanRes.Payload
+	run.FinalCommitMessage = nil
+	run.CommitSHA = nil
+	run.PRURL = nil
+	run.ErrorMessage = nil
+	run.ExecLock = nil
 	run.DiffFingerprint = fingerprint
 	run.Status = store.StatusScanned
 	run.DiffJSON = mustJSON(redacted)
