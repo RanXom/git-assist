@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>git-assist · Approval queue</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">◆</span>
+    <div>
+      <h1>git-assist</h1>
+      <p class="tagline">Human-in-the-loop approval gate — nothing is committed until you approve it</p>
+    </div>
+  </div>
+  <div class="topbar-actions">
+    <span class="pill pill-pending">{{len .Pending}} pending</span>
+    <button class="btn btn-ghost" id="refresh-btn" type="button">Refresh</button>
+  </div>
+</header>
+
+<main>
+  <div id="flash" class="flash hidden" role="alert"></div>
+
+  {{if .Pending}}
+  <section id="pending" aria-label="Pending approval">
+    <div class="section-head">
+      <h2>Pending approval</h2>
+      <span class="muted">{{len .Pending}} run(s)</span>
+    </div>
+    {{range .Pending}}{{template "runCard" .}}{{end}}
+  </section>
+  {{else}}
+  <section class="empty" id="empty-pending">
+    <div class="empty-icon" aria-hidden="true">✓</div>
+    <h2>Queue is clear</h2>
+    <p>No runs are waiting for approval. Create one with
+      <code>update-assistant prepare --repo &lt;path&gt; --check "go test ./..."</code>
+      and this page will pick it up automatically.</p>
+  </section>
+  {{end}}
+
+  {{if .History}}
+  <section id="history" aria-label="History">
+    <div class="section-head">
+      <h2>History</h2>
+      <span class="muted">{{len .History}} run(s)</span>
+    </div>
+    <div class="table-wrap">
+      <table class="history-table">
+        <thead>
+          <tr><th>Status</th><th>Repository / branch</th><th>Commit</th><th>PR</th><th>Updated (UTC)</th><th>Notes</th></tr>
+        </thead>
+        <tbody>
+          {{range .History}}
+          <tr>
+            <td><span class="badge badge-{{.StatusClass}}">{{.Status}}</span></td>
+            <td>
+              <div class="mono">{{.RepoName}}</div>
+              <div class="muted mono small">{{.Branch}}</div>
+            </td>
+            <td class="mono">{{if .CommitSHA}}{{shortSHA .CommitSHA}}{{else}}—{{end}}</td>
+            <td>{{if .PRURL}}<a href="{{.PRURL}}" target="_blank" rel="noopener noreferrer">draft PR ↗</a>{{else}}—{{end}}</td>
+            <td class="mono muted small">{{.UpdatedAt}}</td>
+            <td class="notes-cell">
+              {{if .ErrorMessage}}<div class="err-text">{{.ErrorMessage}}</div>{{end}}
+              {{if .FinalMessage}}<div class="muted mono small">{{firstLine .FinalMessage}}</div>{{end}}
+            </td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {{end}}
+</main>
+
+<footer class="footer">
+  git-assist · local llama.cpp summarizer · approvals recorded in SQLite audit log · generated {{.GeneratedAt}}
+</footer>
+<script src="/static/app.js"></script>
+</body>
+</html>
+
+{{define "runCard"}}
+<article class="run-card" data-run-id="{{.ID}}" data-status="{{.Status}}">
+  <div class="card-head">
+    <div>
+      <div class="card-title">
+        <span class="mono repo">{{.RepoName}}</span>
+        <span class="sep">/</span>
+        <span class="mono">{{.Branch}}</span>
+        {{if .Staged}}<span class="badge badge-neutral">staged only</span>{{end}}
+      </div>
+      <div class="muted small">run <span class="mono">{{.ID}}</span> · created {{.CreatedAt}} UTC</div>
+    </div>
+    <div class="badges">
+      <span class="badge badge-{{.StatusClass}}">{{.Status}}</span>
+      {{if .Recommended}}<span class="badge badge-rec-{{.RecommendedCls}}">{{.Recommended}}</span>{{end}}
+    </div>
+  </div>
+
+  <div class="stats-row">
+    <span class="stat"><strong>{{.FilesCount}}</strong> file(s)</span>
+    <span class="stat add">+{{.Additions}}</span>
+    <span class="stat del">−{{.Deletions}}</span>
+    {{if .Truncated}}<span class="badge badge-warn">diff truncated</span>{{end}}
+    {{if .SecretsFound}}<span class="badge badge-danger">{{.SecretsFound}} secret span(s) redacted</span>{{end}}
+  </div>
+
+  {{if .Blocking}}
+  <div class="blocking-box">
+    <div class="blocking-title">⚠ Blocked — approval fails until resolved or explicitly overridden</div>
+    <ul class="blocking-list">{{range .BlockingReasons}}<li>{{.}}</li>{{end}}</ul>
+  </div>
+  {{end}}
+
+  <div class="grid">
+    <div class="col">
+      <h3>Diff</h3>
+      <table class="diff-table">
+        <thead><tr><th>Status</th><th>Path</th><th class="num">+</th><th class="num">−</th></tr></thead>
+        <tbody>
+          {{range .Files}}
+          <tr>
+            <td><span class="status-letter status-{{.Status}}">{{.Status}}</span></td>
+            <td class="mono path-cell">{{.Path}}</td>
+            <td class="num add">+{{.Additions}}</td>
+            <td class="num del">−{{.Deletions}}</td>
+          </tr>
+          {{end}}
+        </tbody>
+      </table>
+      {{range .Files}}
+      <details class="patch">
+        <summary><span class="mono">{{.Path}}</span> <span class="muted small">redacted patch</span></summary>
+        <pre class="patch-body">{{.Patch}}</pre>
+      </details>
+      {{end}}
+    </div>
+
+    <div class="col">
+      <h3>Verification</h3>
+      <div class="verify-row">
+        {{if .Check.Skipped}}<span class="badge badge-neutral">checks not configured</span>
+        {{else if .Check.Passed}}<span class="badge badge-ok">checks passed · exit 0</span>
+        {{else}}<span class="badge badge-danger">checks FAILED · exit {{.Check.ExitCode}}</span>{{end}}
+        {{if .Check.Command}}<code class="cmd">{{.Check.Command}}</code>{{end}}
+      </div>
+      {{if .Check.LogTail}}<pre class="log-tail">{{.Check.LogTail}}</pre>{{end}}
+      <div class="verify-row">
+        <span class="muted">Secrets:</span>
+        {{if .SecretsFound}}<span class="badge badge-danger">{{.SecretsFound}} redacted</span>{{else}}<span class="badge badge-ok">none detected</span>{{end}}
+        {{range .RedactedPaths}}<code class="path-chip">{{.}}</code>{{end}}
+      </div>
+
+      <h3>Draft summary</h3>
+      {{if .DraftAvailable}}
+      <div class="draft-field"><span class="label">PR title</span><div class="value">{{.PRTitle}}</div></div>
+      <div class="draft-field">
+        <span class="label">Summary</span>
+        <ul class="bullets">{{range .SummaryBullets}}<li>{{.}}</li>{{end}}</ul>
+      </div>
+      <div class="draft-field">
+        <span class="label">Risk flags</span>
+        {{if .RiskFlags}}<div class="chips">{{range .RiskFlags}}<span class="chip">{{.}}</span>{{end}}</div>
+        {{else}}<span class="muted">none</span>{{end}}
+      </div>
+      <div class="draft-field">
+        <span class="label">Recommended action <span class="muted small">(advisory only)</span></span>
+        <span class="badge badge-rec-{{.RecommendedCls}}">{{.Recommended}}</span>
+      </div>
+      {{else}}
+      <p class="muted">No draft available for this run.</p>
+      {{end}}
+    </div>
+  </div>
+
+  <div class="approval-box">
+    <label class="field-label" for="msg-{{.ID}}">Commit message <span class="muted small">(edit before approving to record EDIT_AND_APPROVE)</span></label>
+    <textarea id="msg-{{.ID}}" class="commit-message mono" rows="3" spellcheck="false">{{.CommitMessage}}</textarea>
+    <p class="edit-hint hidden">Message edited — approval will be recorded as <strong>EDIT_AND_APPROVE</strong>.</p>
+
+    <label class="field-label" for="note-{{.ID}}">Note <span class="muted small">(optional; used as rejection reason when rejecting)</span></label>
+    <input id="note-{{.ID}}" class="note-input" type="text" maxlength="500" placeholder="e.g. reviewed with the team">
+
+    <div class="toggles">
+      <label class="toggle"><input type="checkbox" class="push-toggle"> Push branch to <span class="mono">origin</span></label>
+      <label class="toggle"><input type="checkbox" class="pr-toggle"> Open draft PR on GitHub <span class="muted small">(implies push)</span></label>
+      {{if .CanOverride}}
+      <label class="toggle danger"><input type="checkbox" class="force-override"> Force override <span class="muted small">(recorded in audit trail)</span></label>
+      {{else if .Blocking}}
+      <span class="hint-warn">Force override disabled — set <code>ALLOW_FORCE_OVERRIDE=true</code> to enable.</span>
+      {{end}}
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn btn-primary btn-approve">Approve &amp; commit</button>
+      <button type="button" class="btn btn-danger btn-reject">Reject</button>
+    </div>
+    <div class="run-result" hidden></div>
+  </div>
+</article>
+{{end}}
