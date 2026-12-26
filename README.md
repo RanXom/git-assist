@@ -927,3 +927,11 @@ vet                 # go vet ./...
 - Manual push steps are opt-in (`--push`/`--pr`); autopilot pushing defaults to on (`AUTOPILOT_PUSH=true`) because pushing safely is its job (protected branches mirror to `autosave/<branch>` unless `AUTOPILOT_PUSH_PROTECTED=true`).
 - Corpus caps: 60 files, 12 KB per patch, 48 KB total, 2 MB untracked file. The LLM prompt receives at most `LLM_PROMPT_MAX_BYTES` of patches and is told when content was omitted.
 - `--pr` needs a GitHub remote (`GITHUB_REMOTE` or `GIT_REMOTE`) and `GITHUB_TOKEN`; otherwise commit + push still happen and the PR failure is recorded on the run.
+
+---
+
+## License
+
+This project is licensed under the **MIT License** — see [`LICENSE`](LICENSE).
+
+Third-party components downloaded by `llm setup` keep their own licenses: the pinned [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` release is MIT, and the `Qwen2.5-Coder-1.5B-Instruct` GGUF model is Apache-2.0.
