@@ -21,7 +21,7 @@ Autopilot mode wraps the same pipeline in a watch loop: poll every 5 minutes -> 
   - Commit only to a new branch `chore/daily-update-<YYYYMMDD>-<shortsha>`; never push to `main`/`master`; stage exactly the approved paths; open draft PRs only after explicit approval.
   - Enforce `PENDING_APPROVAL -> APPROVED | EDITED | REJECTED` in SQLite; `REJECTED` and `COMMITTED` are terminal.
   - Committing requires `check_passed == true` and no `blocked_reason` (secrets/protected paths), unless `force_override=true` was explicitly passed while `ALLOW_FORCE_OVERRIDE=true` and is recorded in `approval_events`.
-- **Autopilot (opt-in, with escalation):** `serve --watch-repo`, `autopilot run` and `autopilot tick` replace manual `git add/commit/push` for a watched repository. Deterministic gates run before the model: secrets/protected paths escalate to the human queue (never auto-commit), failing checks hold, commit failures mark the run `FAILED` and escalate. Auto runs (`mode=auto`) skip `PENDING_APPROVAL` and record an `AUTO_COMMIT` event (actor `autopilot`). Pushes are never forced: protected branches (`AUTOPILOT_PROTECTED_BRANCHES`) are mirrored to `<AUTOPILOT_AUTOSAVE_PREFIX><branch>` on the remote (e.g. `origin/autosave/main`), other branches are fast-forward pushed to their upstream. Push/PR failures after commit leave the run `COMMITTED` with `error_message`.
+- **Autopilot (opt-in, with escalation):** `serve --watch-repo`, `autopilot run` and `autopilot tick` replace manual `git add/commit/push` for a watched repository. Deterministic gates run before the model: secrets/protected paths escalate to the human queue (never auto-commit), failing checks hold, commit failures mark the run `FAILED` and escalate. Auto runs (`mode=auto`) skip `PENDING_APPROVAL` and record an `AUTO_COMMIT` event (actor `autopilot`). Pushes are never forced: protected branches (`AUTOPILOT_PROTECTED_BRANCHES`) are mirrored to `<AUTOPILOT_AUTOSAVE_PREFIX><branch>` on the remote (e.g. `origin/autosave/main`) unless `AUTOPILOT_PUSH_PROTECTED=true` (then they are pushed directly, fast-forward only), other branches are fast-forward pushed to their upstream. Push/PR failures after commit leave the run `COMMITTED` with `error_message`.
 - **Idempotency:** runs are keyed by `(repo_path, base_ref, head_sha, diff_fingerprint, policy_version)`; retries never create duplicate runs, commits or PRs. Re-approving a `COMMITTED` run is a no-op.
 
 ---
@@ -173,8 +173,8 @@ Rules:
 - `status [--run-id <id-or-unique-prefix>] [--limit N]` — run detail (verification, diff table, draft, outcome, audit trail) or the recent queue.
 - `approve --run-id <id> [--message "..."] [--push] [--pr] [--force-override] [--note "..."] [--yes]` — interactive Huh review form on a TTY; non-interactive with `--yes` / `--message` / piped stdio. `--pr` implies `--push`.
 - `reject --run-id <id> [--reason "..."] [--actor ...]`
-- `serve [--host 127.0.0.1] [--port 8000] [--watch-repo <path> --interval <dur> --quiet <dur> --push|--push=false --check "cmd"]` — JSON API + approval dashboard; with `--watch-repo` the same process runs the autopilot watcher.
-- `autopilot run --repo <path> [--interval <dur>] [--quiet <dur>] [--push|--push=false] [--check "cmd"]` — headless watch loop (foreground, one styled line per cycle).
+- `serve [--host 127.0.0.1] [--port 8000] [--watch-repo <path> --interval <dur> --quiet <dur> --push|--push=false --push-protected --check "cmd"]` — JSON API + approval dashboard; with `--watch-repo` the same process runs the autopilot watcher.
+- `autopilot run --repo <path> [--interval <dur>] [--quiet <dur>] [--push|--push=false] [--push-protected] [--check "cmd"]` — headless watch loop (foreground, one styled line per cycle).
 - `autopilot tick --repo <path> [same flags]` — run exactly one cycle (cron/systemd friendly; quiet timing is persisted across invocations).
 - `autopilot status --repo <path>` — configuration + persisted state panel.
 - `llm setup [--force]` — download pinned `llama-server` + GGUF (SHA-256 verified) into `$APP_DATA_DIR/{bin,models}`.
@@ -222,6 +222,7 @@ ALLOW_FORCE_OVERRIDE=false
 AUTOPILOT_INTERVAL_SECONDS=300
 AUTOPILOT_QUIET_SECONDS=120
 AUTOPILOT_PUSH=true
+AUTOPILOT_PUSH_PROTECTED=false
 AUTOPILOT_REQUIRE_CHECKS=true
 AUTOPILOT_AUTOSAVE_PREFIX=autosave/
 AUTOPILOT_PROTECTED_BRANCHES=main,master
@@ -229,7 +230,7 @@ AUTOPILOT_ESCALATE_AFTER_CYCLES=3
 AUTOPILOT_MIN_CHANGED_LINES=0
 ```
 
-Autopilot semantics: cycle = collect → quiet-period gate (fingerprint unchanged for `AUTOPILOT_QUIET_SECONDS`) → secrets/protected paths escalate → min-changed-lines hold → checks hold (escalate after `AUTOPILOT_ESCALATE_AFTER_CYCLES` stable cycles) → AI `COMMIT|SPLIT|WAIT` decision (repair once, heuristic fallback) → exact-path commits per cluster → push (protected branches mirrored to `<AUTOPILOT_AUTOSAVE_PREFIX><branch>`; other branches fast-forward to upstream; never forced) → `COMMITTED` + `AUTO_COMMIT` event + state reset. WAIT verdicts/model errors escalate after N consecutive waits; auto commit failures mark the run `FAILED` and escalate the snapshot to `PENDING_APPROVAL`.
+Autopilot semantics: cycle = collect → quiet-period gate (fingerprint unchanged for `AUTOPILOT_QUIET_SECONDS`) → secrets/protected paths escalate → min-changed-lines hold → checks hold (escalate after `AUTOPILOT_ESCALATE_AFTER_CYCLES` stable cycles) → AI `COMMIT|SPLIT|WAIT` decision (repair once, heuristic fallback) → exact-path commits per cluster → push (non-protected branches fast-forward to upstream; protected branches mirrored to `<AUTOPILOT_AUTOSAVE_PREFIX><branch>`, or pushed directly when `AUTOPILOT_PUSH_PROTECTED=true`; never forced) → `COMMITTED` + `AUTO_COMMIT` event + state reset. WAIT verdicts/model errors escalate after N consecutive waits; auto commit failures mark the run `FAILED` and escalate the snapshot to `PENDING_APPROVAL`.
 
 ---
 
