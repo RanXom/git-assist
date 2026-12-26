@@ -1,206 +1,296 @@
-# Judge demo script — git-assist (5 minutes)
+# Judge demo script — **Autopilot first** (≈4–5 minutes)
 
-Goal: prove one thing in five minutes — **git-assist turns a messy working tree into safe, reviewed, audited commits, and can do it autonomously without ever committing something unsafe.**
+The demo sells **autopilot**: *you code, it commits.* Judges watch a repo get edited, and the tool
+— on its own — waits for the work to settle, refuses to commit unfinished or unsafe code, commits
+finished work (splitting independent features into separate commits) and pushes it.
 
-Two beats carry the demo:
-
-1. **Manual gate** — a local 1.5B model drafts; a human approves; a secret is caught and blocked.
-2. **Autopilot** — you edit files, do nothing, and the tool commits, splits, pushes and escalates on its own.
-
-Everything runs **offline** (local model + local bare "GitHub" remote), so venue Wi-Fi cannot break it.
+Everything runs **offline**: local model on CPU + a local bare "GitHub" remote. Venue Wi-Fi cannot
+break it. The manual approval gate is only mentioned / shown as the escalation queue.
 
 ---
 
-## T-15 min pre-flight (do before judges arrive)
+## T-15 min pre-flight (before judges arrive)
 
-Run from the repo root (`~/dev/Projects/git-assist`). `./bin/update-assistant` must exist (`build` in devenv shell, or `go build -o bin/update-assistant ./cmd/update-assistant`). The model/engine must already be installed (`./bin/update-assistant llm setup` → “already present”).
+Run from the repo root (`~/dev/Projects/git-assist`). `./bin/update-assistant` must exist (`build` in
+devenv shell or `go build -o bin/update-assistant ./cmd/update-assistant`), model already installed
+(`./bin/update-assistant llm setup` → “already present”). This machine has `python3` (used by the
+demo check script).
 
 ```bash
 cd ~/dev/Projects/git-assist
+rm -rf data/ /tmp/demo-auto /tmp/demo-remote.git
 
-# 0) clean slate for the demo database + scratch repos
-rm -rf data/ /tmp/demo-manual /tmp/demo-auto /tmp/demo-remote.git
-
-# 1) manual-demo repo: initial commit + one uncommitted feature
-mkdir -p /tmp/demo-manual/src
-cd /tmp/demo-manual
-git init -q -b main && git config user.email demo@example.com && git config user.name "Demo"
-printf 'def greet(name):\n    return "hi " + name\n' > src/greet.py
-git add . && git commit -qm "initial commit"
-printf 'def greet(name):\n    """Return a greeting for name."""\n    if not name:\n        return "hi stranger"\n    return "hi " + name + "!"\n' > src/greet.py
-cd ~/dev/Projects/git-assist
-
-# 2) autopilot-demo repo with a local bare "GitHub" remote
+# 1) autopilot demo repo: code + a tiny "test/check" script + local bare remote
 mkdir -p /tmp/demo-auto/src
 cd /tmp/demo-auto
 git init -q -b main && git config user.email demo@example.com && git config user.name "Demo"
-printf 'def total(items):\n    return sum(items)\n' > src/calc.py
+cat > src/calc.py <<'EOF'
+def total(items):
+    return sum(items)
+EOF
 printf '# demo-auto\n' > README.md
+cat > check.py <<'EOF'
+import pathlib
+import sys
+
+bad = []
+for p in sorted(pathlib.Path("src").glob("*.py")):
+    text = p.read_text()
+    if "TODO" in text:
+        bad.append(f"{p}: TODO left in code")
+    try:
+        compile(text, str(p), "exec")
+    except SyntaxError as e:
+        bad.append(f"{p}: syntax error: {e}")
+
+if bad:
+    print("\n".join(bad))
+    sys.exit(1)
+print("ok: sources compile, no TODOs")
+sys.exit(0)
+EOF
 git add . && git commit -qm "initial commit"
 git init -q --bare /tmp/demo-remote.git
 git remote add origin /tmp/demo-remote.git
 git push -q -u origin main
 cd ~/dev/Projects/git-assist
 
-# 3) PRE-PREPARE the first manual run (so the queue is not empty when judges look)
-./bin/update-assistant prepare --repo /tmp/demo-manual --check "true"
-#   → prints the run id + draft; takes ~8-13 s (model load + inference). The pending card is now on the dashboard.
+# 2) dashboard + autopilot watcher (Terminal A — leave running)
+./bin/update-assistant serve --port 8000 \
+    --watch-repo /tmp/demo-auto \
+    --interval 8s --quiet 4s --push --check "python3 check.py"
 ```
 
-Open three things on the demo screen (or two monitors):
+Open the browser at **http://127.0.0.1:8000** next to Terminal A. Keep **Terminal B** (repo root) for typing.
 
-- **Browser:** `http://127.0.0.1:8000` (dashboard).
-- **Terminal A (server + autopilot):**
-
-  ```bash
-  cd ~/dev/Projects/git-assist
-  ./bin/update-assistant serve --port 8000 \
-      --watch-repo /tmp/demo-auto \
-      --interval 10s --quiet 5s --push --check "true"
-  ```
-
-  (Real defaults are **5 min interval / 2 min quiet**; the short timers are only so judges see cycles live. Say this out loud — it is a demo speed-up, not the product default.)
-- **Terminal B (your typing terminal):** the repo root, ready.
-
-> Optional warm-up: after the server starts, let one autopilot cycle run (`IDLE`). Keep the slides (`presentation/`) open in another tab for intro/outro.
+> The real defaults are **every 5 minutes / quiet 2 minutes**. `--interval 8s --quiet 4s` is a demo speed-up — say so out loud.
+> Every beat below waits ~15–25 s for the cycle; narrate over the logs/strip. In a hurry, click **Run cycle now** (or `POST /autopilot/tick`) — first tick detects + waits for quiet, the next tick commits.
 
 ---
 
-## The 5-minute run
+## The autopilot run
 
-### 0:00 – 0:35 — Hook (slide 1)
+### 0:00 – 0:30 — Hook (slide 1 + slide 2)
 
-**Say:** “Developers burn time and tokens on `git add`, `git commit`, `git push`. git-assist is a local AI copilot that does it for you — with two modes: a human-in-the-loop approval gate, and an autopilot that commits and pushes finished work by itself. One Go binary, a 1.5-billion-parameter model running on CPU, zero API keys, every decision recorded in SQLite. This is the dashboard.”
+**Say:** “Developers still do `git add`, `git commit`, `git push` by hand — and AI agents burn tokens on it. git-assist is a local git copilot: it watches this repo, and when your work is finished, safe and stable it commits and pushes it for you. One Go binary, a 1.5B model on CPU, zero API keys, every decision in SQLite.”
 
-Point at the **Autopilot strip** (`AUTOPILOT · WATCHING`, every 10s, quiet 5s, push on, checks required) and the **pending card** already waiting.
+Point at the dashboard strip: **`AUTOPILOT · WATCHING`**, `/tmp/demo-auto`, every 8s, quiet 4s, push on, checks required, last verdict `IDLE`.
 
-### 0:35 – 1:45 — Manual flow: model drafts → human edits → commit
+### 0:30 – 1:30 — Beat 1 · The core loop: edit → hands off → COMMIT + push
 
-1. On the pending card, read the pieces out loud: **redacted diff + stats**, **Verification** (✔ checks passed, exit 0), **Draft** (commit message, PR title, bullets, risk flags, advisory action).
-2. **Edit the commit message** in the textarea → the hint *“recorded as EDIT_AND_APPROVE”* appears and the button becomes **Approve edited message & commit**.
-3. Click **Approve & commit**. Expected: card disappears from the queue; History gains a `COMMITTED` row with a `chore/daily-update-…` branch and the edited message.
-4. Show the git side (Terminal B):
+Terminal B:
 
-   ```bash
-   cd /tmp/demo-manual
-   git log --oneline --all --decorate
-   git rev-list --count main          # still 1 commit — main was never touched
-   cd ~/dev/Projects/git-assist
-   ```
-
-**Say:** “The branch is always a new `chore/daily-update-*` branch — `main` is never committed to. The approval and the edit are written to the audit log in the same transaction as the state change.”
-
-*(CLI equivalent: `./bin/update-assistant approve --run-id <id> --message "…"` — mention, don’t type.)*
-
-### 1:45 – 2:55 — Secret gate: the safety proof
-
-1. In Terminal B, drop a fake GitHub token into the repo and prepare it live:
-
-   ```bash
-   printf 'API_TOKEN = "ghp_Ab3dE5Ab3dE5Ab3dE5Ab3dE5Ab3dE5Ab3dE5Xy"\n' > /tmp/demo-manual/src/config.py
-   ./bin/update-assistant prepare --repo /tmp/demo-manual --check "true"
-   ```
-
-   (~8–13 s; narrate while the spinner runs: **“The scanner runs before the model is ever called. The token is replaced in memory — `[REDACTED:github-token]` — before anything is stored or sent to the LLM. The database never contains the raw token.”**)
-
-2. Point at the new pending card: **Blocked** box with reasons (“secrets detected and redacted (1) in: src/config.py”), `SECRETS_REDACTED` flag, action **BLOCK**, patch shows `[REDACTED:github-token]` instead of the token.
-3. Try to approve it anyway — click **Approve & commit** (force-override is hidden because `ALLOW_FORCE_OVERRIDE=false`) → red error: *“run is blocked: secrets detected and redacted…”*. Nothing is committed.
-4. Click **Reject** (optionally type “token leaked into working tree” in Note first) → `REJECTED` in History.
-
-**Say:** “Even if the model wanted to approve, it can’t — the gate is deterministic: failed checks or secrets block commit unless a human passes `force_override` with `ALLOW_FORCE_OVERRIDE=true`, and that override is recorded in the audit trail. Autopilot never auto-commits a blocked snapshot at all — it escalates it to this same queue.”
-
-### 2:55 – 4:20 — Autopilot: you code, it commits (slide 2 flow in real life)
-
-1. In Terminal B, make a finished feature in the watched repo (two files, one feature):
-
-   ```bash
-   cat > /tmp/demo-auto/src/calc.py <<'EOF'
-   def total(items):
-       return sum(items)
+```bash
+cat > /tmp/demo-auto/src/calc.py <<'EOF'
+def total(items):
+    return sum(items)
 
 
-   def average(items):
-       if not items:
-           return 0
-       return total(items) / len(items)
-   EOF
-   mkdir -p /tmp/demo-auto/tests
-   cat > /tmp/demo-auto/tests/test_calc.py <<'EOF'
-   from src.calc import average, total
+def average(items):
+    if not items:
+        return 0
+    return total(items) / len(items)
+EOF
+```
+
+Put your hands down. Watch Terminal A / the strip:
+
+1. `… WAIT  change detected; waiting for quiet period (0s / 4s)` — it saw the change and is waiting for you to stop typing.
+2. Next cycle: `python3 check.py` passes → local model asked → **`✔ COMMIT  committed 1 commit(s): … pushed → origin/autosave/main`**.
+
+Then show the proof:
+
+```bash
+git -C /tmp/demo-auto log --oneline --decorate -3
+git -C /tmp/demo-auto status --short                       # clean
+git --git-dir=/tmp/demo-remote.git show-ref                # autosave/main == new commit; main == initial commit
+```
+
+**Say:** “We were on `main`, so it did **not** push to `main` — it mirrored the commits to `origin/autosave/main`; remote `main` is untouched. On a feature branch it pushes straight to that branch’s upstream. `--push-protected` opts into direct pushes to `main`. And this is real git: look at the log — proper branch, clean worktree.”
+
+### 1:30 – 2:25 — Beat 2 · Unfinished work is held: failing check → WAIT → fix → COMMIT
+
+Terminal B (adds a half-written function with a `TODO`):
+
+```bash
+cat >> /tmp/demo-auto/src/calc.py <<'EOF'
 
 
-   def test_total():
-       assert total([1, 2, 3]) == 6
+def median(items):
+    # TODO: implement median
+    pass
+EOF
+```
+
+Watch: `change detected → waiting for quiet` … then next cycle:
+**`… WAIT  checks failing (exit 1): python3 check.py`** — the strip shows the reason, nothing is committed. (This is a deterministic gate: checks run **before** the model is asked.)
+
+Fix it (Terminal B):
+
+```bash
+cat > /tmp/demo-auto/src/calc.py <<'EOF'
+def total(items):
+    return sum(items)
 
 
-   def test_average():
-       assert average([2, 4]) == 3
-       assert average([]) == 0
-   EOF
-   ```
+def average(items):
+    if not items:
+        return 0
+    return total(items) / len(items)
 
-2. Do nothing. Watch Terminal A / the Autopilot strip:
-   - `… WAIT change detected; waiting for quiet period (0s / 5s)` — it saw the change, is waiting for you to stop typing.
-   - Next cycle (≤ 10 s later): checks run → local model returns **COMMIT** (or **SPLIT** if it thinks the files are independent changes) → `✔ COMMIT committed N commit(s) … pushed → origin/autosave/main`.
 
-   Expected total: **~20–30 s**.
-3. Show the result:
+def median(items):
+    if not items:
+        return 0
+    ordered = sorted(items)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+EOF
+```
 
-   ```bash
-   git -C /tmp/demo-auto log --oneline --decorate -4
-   git -C /tmp/demo-auto status --short          # clean
-   git --git-dir=/tmp/demo-remote.git show-ref   # autosave/main == new commit; main == initial commit (untouched)
-   ```
+Next eligible cycle: checks pass → model decides → **COMMIT** (`feat(calc): add median …`) → pushed again to `origin/autosave/main`.
 
-4. Refresh the dashboard: History shows an `AUTO` badge run with its commit line(s); the strip shows the last verdict/commit.
+**Say:** “While my code was half-done, autopilot refused to commit — checks failed, it held and kept the reason on the strip. If it stays failing for N cycles (default 3) it escalates to the human queue instead of retrying forever.”
 
-**Say the policy + guardrails while it runs:**
+### 2:25 – 3:15 — Beat 3 · Two features in one batch → SPLIT into atomic commits
 
-- “It polled every 10 seconds here; the default is **5 minutes**, and a snapshot must stay unchanged for the quiet window (**2 minutes** by default) before it is eligible.”
-- “Deterministic gates run first: secrets/protected paths escalate, failing checks hold, merge/rebase in progress waits. Only then does the model answer `COMMIT` / `SPLIT` / `WAIT`.”
-- “`SPLIT` turns one batch into several atomic commits, one per logical change — that’s the model’s JSON-schema-constrained decision, validated so every file lands in exactly one commit.”
-- “We are on `main`, so the remote push was mirrored to **`origin/autosave/main`** — remote `main` is untouched. On any feature branch it pushes straight to that branch’s upstream. `--push-protected` / `AUTOPILOT_PUSH_PROTECTED=true` opts into direct pushes to `main`.”
-- “Unsure or unsafe → it stops and escalates to this approval queue instead of committing. Every auto commit is an audited run with an `AUTO_COMMIT` event.”
+Make one edit batch that touches two unrelated features (Terminal B):
 
-*(Optional 20 s extra, only if time allows — show escalation live: `printf 'X = "ghp_Ab3dE5Ab3dE5Ab3dE5Ab3dE5Ab3dE5Ab3dE5Xy"\n' > /tmp/demo-auto/src/leak.py`, wait one or two cycles → a pending card with the `AUTOPILOT ESCALATION` badge and “secrets detected and redacted”, nothing committed.)*
+```bash
+cat > /tmp/demo-auto/src/calc.py <<'EOF'
+def total(items):
+    return sum(items)
+
+
+def average(items):
+    if not items:
+        return 0
+    return total(items) / len(items)
+
+
+def median(items):
+    if not items:
+        return 0
+    ordered = sorted(items)
+    mid = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def clamp(value, low, high):
+    return max(low, min(value, high))
+EOF
+cat > /tmp/demo-auto/src/strings.py <<'EOF'
+def slugify(text):
+    return "-".join(text.lower().split())
+EOF
+```
+
+Watch: the model answers **`SPLIT`** → autopilot creates **two atomic commits**, one per feature, each staging only its own file, then pushes both:
+
+```bash
+git -C /tmp/demo-auto log --oneline -4
+# e.g.  feat(strings): add slugify helper        (src/strings.py)
+#       feat(calc): add clamp helper             (src/calc.py)
+#       feat(calc): add median function          (previous beat)
+#       feat(calc): add average …                (beat 1)
+```
+
+**Say:** “I changed two files for two different features in one go. The model’s verdict is JSON-schema-constrained — `COMMIT`, `SPLIT` or `WAIT` — and validated so every changed file lands in exactly one commit. `SPLIT` is a model judgement, not a guarantee: if the 1.5B model groups them into one `COMMIT`, that is also valid — the schema and partition validation never let it drop or duplicate a file.”
+
+*(Also visible in dashboard History: `AUTO` badge rows with per-commit SHAs and messages.)*
+
+### 3:15 – 4:00 — Beat 4 · A secret never gets committed — it escalates to the human queue
+
+Terminal B:
+
+```bash
+printf 'API_TOKEN = "ghp_Ab3dE5Ab3dE5Ab3dE5Ab3dE5Ab3dE5Ab3dE5Xy"\n' > /tmp/demo-auto/src/leak.py
+```
+
+After the quiet window the deterministic scan fires **before the model**: `⚠ ESCALATE  blocked: secrets detected and redacted (1) in: src/leak.py`.
+
+- No commit happened (`git -C /tmp/demo-auto log --oneline -1` unchanged).
+- Dashboard queue now has a pending card with the **`AUTOPILOT ESCALATION`** badge: blocked box (“secrets detected and redacted (1) in: src/leak.py”), `SECRETS_REDACTED` / action **BLOCK**, and the patch shows `[REDACTED:github-token]` (the raw token is nowhere in SQLite or the prompt).
+- The strip now says `WAIT awaiting human decision in the approval queue (run …)` — autopilot will not re-escalate or retry this snapshot.
+- Click **Reject** on the card (note: “token leaked into working tree”) → `REJECTED`. Then `rm /tmp/demo-auto/src/leak.py` → next cycle `IDLE`.
+
+**Say:** “Secrets, protected paths like `.env`, failing checks after N cycles, repeated `WAIT` verdicts and failed commits all go to the human queue instead of being committed. Every auto commit is an audited run in SQLite with an `AUTO_COMMIT` event; escalations are ordinary pending cards.”
+
+### 4:00 – 4:20 — Optional Beat 5 · Feature branch = straight push (only if judges ask about branches)
+
+```bash
+git -C /tmp/demo-auto checkout -q -b feature/format
+printf '\n# helpers\n' >> /tmp/demo-auto/README.md
+```
+
+Next cycle: `SPLIT`/`COMMIT` + **`pushed → origin/feature/format`** — non-protected branches push straight to their upstream (fast-forward, never forced). `git --git-dir=/tmp/demo-remote.git show-ref` shows `feature/format` alongside untouched `main` and `autosave/main`. (Switch back afterwards or leave it; the demo is done.)
 
 ### 4:20 – 5:00 — Wrap (slide 5: what’s next)
 
-**Say:**
-
-- “Everything you saw is in one Go binary — CLI, JSON API and this dashboard; SQLite holds the state machine and audit trail. The HTTP routes are in the README (`POST /runs/prepare`, `POST /runs/{id}/approve`, `GET /autopilot`, `POST /autopilot/tick|pause|resume`).”
-- “Next: package git-assist as an **AI-agent skill / MCP tool** so coding agents write files and call us instead of burning tokens on git commands — with secret scanning, checks and gates built in. Then policy-as-code with signed receipts in git trailers, commit planning for manual mode, and a workspace digest.”
-- “Install is copy-paste on Linux, macOS and Windows: `scripts/install.sh` / `scripts/install.ps1` — builds, adds the binary to your PATH, and downloads the pinned llama.cpp engine + model, checksum-verified.”
+- “One Go binary: CLI, JSON API and embedded dashboard share one SQLite state machine and audit trail. Routes in the README: `POST /runs/prepare`, `POST /runs/{id}/approve`, `GET /autopilot`, `POST /autopilot/tick`, `/pause`, `/resume`.”
+- “Under the hood: llama.cpp `llama-server` + Qwen2.5-Coder-1.5B on CPU, JSON-schema-constrained output, repair retry, offline heuristic fallback; deterministic gates (secrets, checks, quiet period) run before the model ever decides.”
+- “Next: ship it as an **AI-agent skill / MCP tool** so coding agents stop spending tokens on `git add/commit/push` — they write files and call git-assist, with secret scan + gates built in. Then policy-as-code + signed commit receipts, manual-mode commit planning, workspace digest, one-click undo.”
+- “Install is copy-paste on Linux, macOS and Windows (`scripts/install.sh` / `scripts/install.ps1`): builds, adds the binary to PATH, downloads checksum-verified engine + model.”
 
 ---
 
-## Fallback switches (if something misbehaves)
+## Autopilot controls cheat sheet (dashboard / CLI / API)
+
+| Want | Where |
+|---|---|
+| Run a cycle immediately | **Run cycle now** button; or `curl -s -X POST localhost:8000/autopilot/tick -H 'Content-Type: application/json' -d '{}'`; or `./bin/update-assistant autopilot tick --repo /tmp/demo-auto --quiet 0 --push --check "python3 check.py"` (uses same persisted state) |
+| Pause / resume | **Pause / Resume** button; or `POST /autopilot/pause` · `/autopilot/resume` (persisted) |
+| Status JSON | `curl -s localhost:8000/autopilot` (config + last verdict/reason/commit + recent auto runs) |
+| State panel | `./bin/update-assistant autopilot status --repo /tmp/demo-auto` |
+| Headless watcher | `./bin/update-assistant autopilot run --repo /tmp/demo-auto --push` |
+| Cron / Task Scheduler | `autopilot tick --repo <path> --push` every 5 minutes (quiet timers persist across ticks) |
+
+## If asked: “and without autopilot?” (30-second manual gate — optional)
+
+```bash
+cd ~/dev/Projects/git-assist
+mkdir -p /tmp/demo-manual/src && cd /tmp/demo-manual && git init -q -b main \
+  && git config user.email d@e.f && git config user.name Demo \
+  && printf 'def hi():\n    return "hi"\n' > src/a.py && git add . && git commit -qm init \
+  && printf 'def hi():\n    return "hello"\n' > src/a.py && cd ~/dev/Projects/git-assist
+./bin/update-assistant prepare --repo /tmp/demo-manual --check "true"      # ~8–13 s, local model draft
+# dashboard: pending card → edit commit message (EDIT_AND_APPROVE) → Approve & commit
+# → branch chore/daily-update-<date>-<sha>, main untouched
+```
+
+## Fallback switches
 
 | Problem | Fix |
 |---|---|
-| Model is slow / stalls | Do nothing: after one repair retry the summarizer falls back to the deterministic heuristic and flags `FALLBACK_SUMMARY`. Or restart `serve` with `LLM_MODE=heuristic` for instant (plainer) drafts. |
-| No time to wait for autopilot cycles | Click **Run cycle now** on the dashboard strip (or `curl -s -X POST localhost:8000/autopilot/tick -H 'Content-Type: application/json' -d '{}'`). First tick detects + waits for quiet, second tick commits. |
-| Browser/dashboard issue | Everything works from the CLI: `status`, `approve --yes`, `reject`, `autopilot tick`, `autopilot status`. Type these instead — same SQLite state. |
-| Port 8000 busy | `serve --port 8001` (update browser URL). |
-| Venue network down | Doesn’t matter: the model is local and the "remote" is the bare repo at `/tmp/demo-remote.git`. Only `llm setup` needs network, and that was done beforehand. |
-| Working tree changed between prepare and approve | That’s the drift guard: run becomes `FAILED` (“working tree changed since prepare”) and nothing is committed — re-run `prepare`. Good thing to mention if a judge asks. |
+| Model slow / stalls | Nothing to do: one repair retry then heuristic fallback (`FALLBACK_SUMMARY`). Or restart `serve` with `LLM_MODE=heuristic` for instant (plainer, always-`COMMIT`) cycles — deterministic gates still fire. |
+| Don’t want to wait for the interval | **Run cycle now** twice (tick 1 = detect + quiet wait; tick 2 = commit). Or restart with `--interval 5s --quiet 3s`. |
+| Dashboard trouble | Everything is visible/controllable from CLI + Terminal A logs: `autopilot status`, `autopilot tick`, `approve`, `reject`. |
+| Port 8000 busy | `serve --port 8001` (and update the browser URL). |
+| Model returns `WAIT` instead of `COMMIT` on a beat | It means the model judged the change unfinished — finish the function / remove the TODO and the next cycle commits. Or use **Run cycle now**; after 3 consecutive `WAIT`s the snapshot escalates to the queue. |
+| `SPLIT` didn’t trigger | The model grouped the batch into one `COMMIT` — valid outcome; say “the model distinguishes `COMMIT` vs `SPLIT`; here it chose one commit”, show the commit and move on. |
+| Venue network down | Irrelevant: model is local, remote is `/tmp/demo-remote.git`. |
 
 ## Judge Q&A cheat sheet
 
-| Question | 30-second answer |
+| Question | Answer |
 |---|---|
-| Why a local 1.5B model instead of Gemini/OpenAI? | Zero API keys, zero per-user setup, diffs never leave the machine, works offline. Any OpenAI-compatible server also works via `LLM_BASE_URL`; a bigger GGUF via `LLM_MODEL_PATH`. |
-| Is the AI deciding whether it’s safe? | No. Deterministic gates run **before** the model: secret/protected-path scan, check command, quiet period, commit failures. The model only drafts/plans (`COMMIT`/`SPLIT`/`WAIT`) with JSON-schema-constrained output; risk flags/actions are layered deterministically; a human gate is always the backstop. |
-| What if it commits secrets? | The raw secret is redacted before storage/LLM; the run is blocked; autopilot escalates it to the queue and never commits it; manual approval requires an audited `force_override` with env opt-in. Tests assert the raw token never appears in the SQLite bytes. |
-| What if it pushes to `main`? | Default: protected branches (`main`, `master`) are mirrored to `origin/autosave/main` — remote `main` never moves. Direct pushes require `AUTOPILOT_PUSH_PROTECTED=true` / `--push-protected`; nothing ever force-pushes. |
-| What if AI writes a bad message / splits wrong? | Schema validation + one repair retry, heuristic fallback. Manual mode is fully editable (`EDIT_AND_APPROVE`). Autopilot’s `SPLIT` partition is validated (every file exactly once, 1–8 commits) and anything that fails or looks unfinished is escalated. |
-| Retries / double-approve / crash safety? | Idempotency key `(repo, base_ref, head_sha, diff_fingerprint, policy_version)`; atomic execution claim (`exec_lock`); re-approving a `COMMITTED` run is a no-op; drift check compares the working-tree fingerprint at execution. |
-| How long does it take? | ~6–13 s per run on 16 CPU cores including model load; autopilot default poll 5 min + 2 min quiet window → commits typically 5–10 min after you stop editing. |
-| How do I use it? | `scripts/install.sh` (Linux/macOS) / `scripts/install.ps1` (Windows) → `prepare` + `approve` or `serve --watch-repo . --push`; `autopilot tick` for cron/Task Scheduler. Full guide in README. |
+| Why autopilot instead of just a commit-message generator? | Most tools stop at a suggestion. Autopilot closes the loop — it detects stable changes itself, decides `COMMIT`/`SPLIT`/`WAIT`, commits, pushes, and knows when to ask a human. Replaces `git add/commit/push` for the developer. |
+| How do you stop it committing garbage or secrets? | Deterministic gates run before the model: secret/protected-path scan (redacted before storage/LLM), check command, quiet period, commit-failure handling. Blocked snapshots are escalated to the human queue, never auto-committed. |
+| What if it pushes to `main`? | Protected branches (`main`, `master`) are mirrored to `origin/autosave/main` by default; remote `main` never moves. Direct pushes are opt-in (`--push-protected` / `AUTOPILOT_PUSH_PROTECTED=true`); nothing ever force-pushes. |
+| Is it always polling every 5 minutes? | Default yes; quiet window 2 min — so a finished feature is committed once you’ve stopped editing (typically 5–10 min worst case). Demo compresses timers; `autopilot tick` fits cron/Task Scheduler. |
+| What does the model actually decide? | Only grouping + wording: `COMMIT` (one commit, all files), `SPLIT` (partition of all files into 2–8 commits, validated), `WAIT` (looks mid-edit). Risk flags/actions are deterministic; the gate is never model-controlled. |
+| Why a 1.5B local model? | No API keys, no per-user setup, diffs never leave the machine, works offline; ~7–13 s per run on CPU; any OpenAI-compatible server via `LLM_BASE_URL`, bigger GGUF via `LLM_MODEL_PATH`. |
+| Crash / retry / duplicate commits? | Auto idempotency key includes `"auto"`; a `FAILED` auto run is reused on retry; a committed snapshot is never re-committed; serialized cycles; persisted quiet timers and escalation fingerprint. |
+| Does it work on Windows/macOS? | Yes — pinned llama.cpp CPU builds for Windows x64/arm64 and macOS arm64, `cmd.exe` checks on Windows, copy-paste installers `scripts/install.ps1` / `scripts/install.sh`. |
+| What’s next? | Agent skill / MCP so AI coding agents call git-assist instead of spending tokens on git commands; policy-as-code + signed commit receipts in git trailers; manual-mode commit planner; workspace digest; undo. |
 
 ## After the demo
 
 ```bash
-# stop the server (Ctrl+C in Terminal A, or kill the serve process); scratch data can stay
-rm -rf ~/dev/Projects/git-assist/data /tmp/demo-manual /tmp/demo-auto /tmp/demo-remote.git   # optional cleanup
+# Ctrl+C in Terminal A stops serve + the managed llama-server
+rm -rf ~/dev/Projects/git-assist/data /tmp/demo-auto /tmp/demo-remote.git   # optional cleanup
 ```
