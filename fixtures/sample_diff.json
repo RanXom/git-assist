@@ -1,0 +1,23 @@
+{
+  "repo": "local/my-repo",
+  "branch": "feature/auth",
+  "base_ref": "HEAD",
+  "head_sha": "abc1234",
+  "files": [
+    {
+      "path": "src/app.py",
+      "status": "M",
+      "additions": 18,
+      "deletions": 4,
+      "patch": "@@ -10,9 +10,12 @@ from .session import SessionStore\n \n def get_session(request):\n     token = request.cookies.get(\"session\")\n-    if not token:\n-        return None\n-    return SessionStore.load(token)\n+    if not token or SessionStore.is_expired(token):\n+        refreshed = SessionStore.refresh(token)\n+        if refreshed is None:\n+            raise Unauthorized(\"session expired\")\n+        request.cookies[\"session\"] = refreshed.token\n+        return refreshed.session\n+    return SessionStore.load(token)\n \n \n@@ -40,6 +43,9 @@ def login(request):\n     session = SessionStore.create(user)\n     response = json_response({\"ok\": True})\n     response.set_cookie(\"session\", session.token, httponly=True)\n+    # Refresh before the cookie expiry so the guard never fires mid-request\n+    response.headers[\"X-Session-Expires\"] = str(session.expires_at)\n     return response\n"
+    },
+    {
+      "path": "tests/test_auth.py",
+      "status": "A",
+      "additions": 14,
+      "deletions": 0,
+      "patch": "diff --git a/tests/test_auth.py b/tests/test_auth.py\nnew file mode 100644\nindex 0000000..1a2b3c4\n--- /dev/null\n+++ b/tests/test_auth.py\n@@ -0,0 +1,14 @@\n+from src.app import get_session, login\n+\n+\n+def test_expired_session_is_refreshed(client, expired_cookie):\n+    resp = client.get(\"/me\", cookies={\"session\": expired_cookie})\n+    assert resp.status_code == 200\n+    assert resp.cookies[\"session\"] != expired_cookie\n+\n+\n+def test_refresh_failure_returns_401(client, broken_store):\n+    resp = client.get(\"/me\", cookies={\"session\": \"nope\"})\n+    assert resp.status_code == 401\n"
+    }
+  ],
+  "truncated": false
+}
