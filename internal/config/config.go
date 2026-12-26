@@ -88,7 +88,7 @@ func Default() Config {
 		LLMMode:             LLMModeAuto,
 		LLMBaseURL:          "",
 		LLMModel:            DefaultLLMModel,
-		LLMModelPath:        filepath.Join(dataDir, "models", DefaultModelFile),
+		LLMModelPath:        "", // empty = derived from DataDir/models/<DefaultModelFile>
 		LlamaServerBin:      "",
 		LLMTimeout:          120 * time.Second,
 		LLMContextSize:      8192,

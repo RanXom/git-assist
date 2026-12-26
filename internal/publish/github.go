@@ -114,12 +114,21 @@ func githubErrorMessage(body []byte) string {
 	if err := json.Unmarshal(body, &e); err == nil && e.Message != "" {
 		msg := e.Message
 		for _, d := range e.Errors {
-			if d.Message != "" {
-				if d.Field != "" {
-					msg += fmt.Sprintf("; %s: %s", d.Field, d.Message)
-				} else {
-					msg += "; " + d.Message
-				}
+			part := ""
+			switch {
+			case d.Field != "" && d.Message != "":
+				part = fmt.Sprintf("%s: %s", d.Field, d.Message)
+			case d.Message != "":
+				part = d.Message
+			case d.Field != "" && d.Code != "":
+				part = fmt.Sprintf("%s (%s)", d.Field, d.Code)
+			case d.Field != "":
+				part = d.Field
+			case d.Code != "":
+				part = d.Code
+			}
+			if part != "" {
+				msg += "; " + part
 			}
 		}
 		return msg

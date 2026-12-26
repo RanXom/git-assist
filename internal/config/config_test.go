@@ -30,8 +30,8 @@ func TestDefault(t *testing.T) {
 	if c.GitHubDefaultBase != "main" {
 		t.Errorf("GitHubDefaultBase = %q", c.GitHubDefaultBase)
 	}
-	if !strings.HasSuffix(c.LLMModelPath, DefaultModelFile) {
-		t.Errorf("LLMModelPath = %q", c.LLMModelPath)
+	if c.LLMModelPath != "" {
+		t.Errorf("LLMModelPath = %q, want empty (derived from DataDir at resolve time)", c.LLMModelPath)
 	}
 	if err := c.Validate(); err != nil {
 		t.Fatalf("default config must validate: %v", err)
