@@ -17,10 +17,10 @@ type runDTO struct {
 	IdempotencyKey     string               `json:"idempotency_key,omitempty"`
 	CreatedAt          string               `json:"created_at"`
 	UpdatedAt          string               `json:"updated_at"`
-	Diff               json.RawMessage      `json:"diff"`
-	Verification       json.RawMessage      `json:"verification"`
-	Draft              json.RawMessage      `json:"draft"`
-	FinalCommitMessage *string              `json:"final_commit_message"`
+	Diff               json.RawMessage       `json:"diff,omitempty"`
+	Verification       json.RawMessage       `json:"verification,omitempty"`
+	Draft              json.RawMessage       `json:"draft,omitempty"`
+	FinalCommitMessage *string               `json:"final_commit_message"`
 	CommitSHA          *string              `json:"commit_sha"`
 	PRURL              *string              `json:"pr_url"`
 	ErrorMessage       *string              `json:"error_message"`
@@ -36,7 +36,10 @@ func rawOrNull(s string) json.RawMessage {
 	return json.RawMessage(s)
 }
 
-func buildRunDTO(run *store.Run, events []store.ApprovalEvent, includeEvents bool) runDTO {
+// buildRunDTO serializes a run. With detail=true it includes the full diff,
+// verification report, draft and approval events; list responses omit the
+// heavy fields.
+func buildRunDTO(run *store.Run, events []store.ApprovalEvent, detail bool) runDTO {
 	dto := runDTO{
 		ID:                 run.ID,
 		Status:             run.Status,
@@ -46,15 +49,15 @@ func buildRunDTO(run *store.Run, events []store.ApprovalEvent, includeEvents boo
 		IdempotencyKey:     run.IdempotencyKey,
 		CreatedAt:          run.CreatedAt,
 		UpdatedAt:          run.UpdatedAt,
-		Diff:               rawOrNull(run.DiffJSON),
-		Verification:       rawOrNull(run.VerificationJSON),
-		Draft:              rawOrNull(run.DraftJSON),
 		FinalCommitMessage: run.FinalCommitMessage,
 		CommitSHA:          run.CommitSHA,
 		PRURL:              run.PRURL,
 		ErrorMessage:       run.ErrorMessage,
 	}
-	if includeEvents {
+	if detail {
+		dto.Diff = rawOrNull(run.DiffJSON)
+		dto.Verification = rawOrNull(run.VerificationJSON)
+		dto.Draft = rawOrNull(run.DraftJSON)
 		if events == nil {
 			events = []store.ApprovalEvent{}
 		}
